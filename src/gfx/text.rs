@@ -772,8 +772,7 @@ impl GlyphAtlas {
     ) -> [f32; 2] {
         let [max_w, total_h] =
             Self::measure_buffer_raw(buffer, font_size, tracking, line_height_mult);
-        let w = if max_w > 0.0 { max_w.ceil() + 3.0 } else { 0.0 };
-        [w, total_h.ceil()]
+        [max_w, total_h.ceil()]
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -811,11 +810,10 @@ impl GlyphAtlas {
             b.set_text(text, attrs, Shaping::Advanced);
             b.shape_until_scroll(true);
         }
-        // Compare against the actual glyph advance width (without measure_buffer's +3.0 layout
-        // padding) so tight intrinsic-width boxes and fractional DPI Rect::snap() rounding
-        // never falsely truncate text whose glyphs already fit.
+        // Allow up to 1 logical px of slack for fractional DPI Rect::snap() rounding so
+        // tight intrinsic-width labels never falsely truncate when their glyphs fit.
         let full_w = Self::measure_buffer_raw(&self.scratch_buf, font_size, tracking, lh_mult)[0];
-        if full_w <= max_width {
+        if full_w <= max_width + 1.0 {
             return String::from(text);
         }
 
@@ -1000,7 +998,7 @@ impl GlyphAtlas {
             let mut b = buf.borrow_with(&mut self.font_system);
             b.set_wrap(if wrap { Wrap::WordOrGlyph } else { Wrap::None });
             let max_w = if wrap && rect.w > 0.0 {
-                Some(rect.w)
+                Some(rect.w + 1.0)
             } else {
                 None
             };
@@ -1200,7 +1198,7 @@ impl GlyphAtlas {
             let mut b = buf.borrow_with(&mut self.font_system);
             b.set_wrap(if wrap { Wrap::WordOrGlyph } else { Wrap::None });
             let max_w = if wrap && rect.w > 0.0 {
-                Some(rect.w)
+                Some(rect.w + 1.0)
             } else {
                 None
             };
@@ -1601,7 +1599,7 @@ impl TextMeasure for GlyphAtlas {
             let mut b = buf.borrow_with(&mut self.font_system);
             b.set_wrap(if wrap { Wrap::WordOrGlyph } else { Wrap::None });
             let max_w = if wrap && rect.w > 0.0 {
-                Some(rect.w)
+                Some(rect.w + 1.0)
             } else {
                 None
             };
@@ -2121,6 +2119,41 @@ mod tests {
             assert!(g.atlas_px[2] > 0 && g.atlas_px[3] > 0);
             assert!(g.atlas_px[0] + g.atlas_px[2] <= aw);
             assert!(g.atlas_px[1] + g.atlas_px[3] <= ah);
+        }
+    }
+
+    #[test]
+    fn single_glyph_measured_width_matches_advance_without_trailing_slack() {
+        let mut atlas = GlyphAtlas::new_fallback_only();
+        for sample in ["4", "A", "+"] {
+            for sz in [10.0_f32, 13.5_f32] {
+                let measured =
+                    atlas.measure_plain_formatted(sample, sz, 600, false, None, 0.0, 1.35, None, false, false);
+                let shaped = atlas.shape_plain_formatted_to_quads(
+                    sample,
+                    Rect::new(0.0, 0.0, measured[0], measured[1]),
+                    1.0,
+                    Color::WHITE,
+                    sz,
+                    600,
+                    false,
+                    None,
+                    false,
+                    false,
+                    crate::ui::types::TextAlign::Left,
+                    0.0,
+                    1.35,
+                );
+                assert!(!shaped.glyphs.is_empty());
+                let g = &shaped.glyphs[0];
+                let left_margin = g.phys_rect[0];
+                let right_margin = measured[0] - (g.phys_rect[0] + g.phys_rect[2]);
+                assert!(
+                    (right_margin - left_margin).abs() <= 1.5,
+                    "single glyph {sample:?} at {sz}px is off-center inside measured box w={}: left_margin={left_margin}, right_margin={right_margin}",
+                    measured[0]
+                );
+            }
         }
     }
 }

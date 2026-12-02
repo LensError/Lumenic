@@ -1043,8 +1043,7 @@ void main() {
     gl_Position = vec4(ndc, 0.0, 1.0);
 
     v_pos = px;
-    vec2 uv_corner = (kind == 8) ? clamp((px - base_xy) / max(base_wh, vec2(1.0)), 0.0, 1.0) : corner;
-    v_uv = mix(a_uv.xy, a_uv.zw, uv_corner);
+    v_uv = mix(a_uv.xy, a_uv.zw, corner);
     v_rect = (kind == 9) ? a_rect : vec4(base_xy, base_wh);
     v_uv_raw = a_uv;
     v_bg = a_bg;
@@ -1240,7 +1239,9 @@ void main() {
         fill = vec4(mix(blurred.rgb, fill.rgb, tint_alpha), mix(blurred.a, 1.0, tint_alpha * 0.65));
     } else if (kind == 8) {
         if (u_has_user_tex != 0) {
-            fill = texture(u_user_tex, v_uv) * v_bg;
+            vec2 local_uv = clamp((p + half_sz) / max(v_rect.zw, vec2(1.0)), 0.0, 1.0);
+            vec2 img_uv = mix(v_uv_raw.xy, v_uv_raw.zw, local_uv);
+            fill = texture(u_user_tex, img_uv) * v_bg;
         } else {
             fill = vec4(0.22, 0.25, 0.32, v_bg.a);
         }

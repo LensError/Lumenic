@@ -1283,15 +1283,15 @@ impl UiContext {
                 let advance_x = if line_prefix.is_empty() {
                     0.0
                 } else if let Some(m) = measurer.as_deref_mut() {
-                    (m.measure_plain_weighted(
+                    m.measure_plain_weighted(
                         line_prefix,
                         font_sz,
                         font_weight,
                         None,
                         false,
                         false,
-                    )[0] - 2.0)
-                        .max(0.0)
+                    )[0]
+                    .max(0.0)
                 } else {
                     line_prefix.chars().count() as f32 * font_sz * 0.6
                 };

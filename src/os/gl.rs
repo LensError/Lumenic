@@ -323,7 +323,7 @@ impl GlBackend {
                         self.ctx.tex_parameter_i32(
                             glow::TEXTURE_2D,
                             glow::TEXTURE_MIN_FILTER,
-                            glow::LINEAR as i32,
+                            glow::LINEAR_MIPMAP_LINEAR as i32,
                         );
                         self.ctx.tex_parameter_i32(
                             glow::TEXTURE_2D,
@@ -351,6 +351,7 @@ impl GlBackend {
                             glow::UNSIGNED_BYTE,
                             glow::PixelUnpackData::Slice(Some(&rgba)),
                         );
+                        self.ctx.generate_mipmap(glow::TEXTURE_2D);
                         self.ctx.bind_texture(glow::TEXTURE_2D, None);
                         self.user_textures.insert(id, (tex, width, height));
                     }
@@ -393,6 +394,7 @@ impl GlBackend {
                                     glow::PixelUnpackData::Slice(Some(&rgba)),
                                 );
                             }
+                            self.ctx.generate_mipmap(glow::TEXTURE_2D);
                             self.ctx.bind_texture(glow::TEXTURE_2D, None);
                         }
                         self.user_textures.insert(id, (tex, width, height));
@@ -2191,16 +2193,18 @@ impl GlBackend {
             }
             let bound_custom = if let Some((tex_id, filter)) = run.custom_tex {
                 if let Some(&(gl_tex, _, _)) = self.user_textures.get(&tex_id) {
-                    let fmode = match filter {
-                        TextureFilter::Nearest => glow::NEAREST as i32,
-                        TextureFilter::Linear => glow::LINEAR as i32,
+                    let (min_mode, mag_mode) = match filter {
+                        TextureFilter::Nearest => (glow::NEAREST as i32, glow::NEAREST as i32),
+                        TextureFilter::Linear => {
+                            (glow::LINEAR_MIPMAP_LINEAR as i32, glow::LINEAR as i32)
+                        }
                     };
                     self.ctx.active_texture(glow::TEXTURE2);
                     self.ctx.bind_texture(glow::TEXTURE_2D, Some(gl_tex));
                     self.ctx
-                        .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, fmode);
+                        .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, min_mode);
                     self.ctx
-                        .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, fmode);
+                        .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, mag_mode);
                     if let Some(p) = &self.pipeline {
                         self.ctx
                             .uniform_1_i32(p.sdf_uniforms.has_user_tex.as_ref(), 1);

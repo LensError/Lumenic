@@ -2437,4 +2437,99 @@ mod tests {
         host.gl.destroy_interop_texture(tex);
         drop(host);
     }
+
+    #[test]
+    fn offscreen_csd_titlebar_icon_preserves_outer_border_without_edge_clipping() {
+        let Ok(mut host) = OffscreenHost::new() else {
+            return;
+        };
+        let surf = host
+            .create_surface(OffscreenSurfaceConfig::new(256, 64))
+            .expect("create surface");
+
+        // 64x64 icon with a 4px bright orange outer frame and dark interior.
+        let mut icon_rgba = vec![0u8; 64 * 64 * 4];
+        for y in 0..64usize {
+            for x in 0..64usize {
+                let on_border = !(4..60).contains(&x) || !(4..60).contains(&y);
+                let idx = (y * 64 + x) * 4;
+                if on_border {
+                    icon_rgba[idx..idx + 4].copy_from_slice(&[240, 100, 10, 255]);
+                } else {
+                    icon_rgba[idx..idx + 4].copy_from_slice(&[18, 18, 22, 255]);
+                }
+            }
+        }
+        let icon_tex = host
+            .surface_mut(surf)
+            .unwrap()
+            .app_mut()
+            .create_texture_rgba(64, 64, &icon_rgba)
+            .expect("upload icon texture");
+        host.surface_mut(surf)
+            .unwrap()
+            .ui_mut()
+            .set_window_icon(Some(icon_tex));
+
+        let mut icon_rect = crate::ui::types::Rect::ZERO;
+        host.step_frame_forced(surf, 0.016, |ui, _app| {
+            let _ = ui.csd_titlebar_styled(
+                "LumenX",
+                38.0,
+                crate::ui::CsdStyle::default(),
+                |_| {},
+            );
+        })
+        .expect("render csd_titlebar_styled");
+
+        for cmd in &host.surface(surf).unwrap().ui().draw_list().base_cmds {
+            if let crate::ui::draw::DrawCmd::Image { rect, tex, .. } = cmd {
+                if *tex == icon_tex {
+                    icon_rect = *rect;
+                    break;
+                }
+            }
+        }
+        assert!(
+            icon_rect.w >= 17.0 && icon_rect.h >= 17.0,
+            "expected 18x18 CSD icon draw cmd, got {icon_rect:?}"
+        );
+
+        let mut rgba = vec![0u8; host.surface(surf).unwrap().rgba_byte_len()];
+        host.read_pixels_rgba_into(surf, &mut rgba, false)
+            .expect("read pixels");
+
+        let px = |x: f32, y: f32| -> [u8; 4] {
+            let xi = (x.floor() as usize).min(255);
+            let yi = (y.floor() as usize).min(63);
+            let i = (yi * 256 + xi) * 4;
+            [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+        };
+        let cx = icon_rect.x + icon_rect.w * 0.5;
+        let cy = icon_rect.y + icon_rect.h * 0.5;
+
+        // Top, bottom, left, and right outer edges of the 18x18 icon must all preserve
+        // the orange frame rather than being clipped by vertex-shader UV padding stretch.
+        let top = px(cx, icon_rect.y + 0.5);
+        let bottom = px(cx, icon_rect.y + icon_rect.h - 0.5);
+        let left = px(icon_rect.x + 0.5, cy);
+        let right = px(icon_rect.x + icon_rect.w - 0.5, cy);
+        let center = px(cx, cy);
+
+        for (label, sample) in [
+            ("top", top),
+            ("bottom", bottom),
+            ("left", left),
+            ("right", right),
+        ] {
+            assert!(
+                sample[0] >= 120 && sample[0] > sample[2].saturating_add(60),
+                "CSD icon {label} edge was clipped/dark: got {sample:?} (rect={icon_rect:?})"
+            );
+        }
+        assert!(
+            center[0] < 60 && center[1] < 60 && center[2] < 60,
+            "CSD icon interior should remain dark, got {center:?}"
+        );
+    }
 }
