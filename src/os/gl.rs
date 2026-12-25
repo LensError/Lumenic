@@ -224,6 +224,11 @@ pub struct GlBackend {
     user_textures: HashMap<TextureId, (glow::Texture, u32, u32)>,
     custom_programs: HashMap<u64, CustomProgramEntry>,
     custom_3d_programs: HashMap<u64, Custom3DProgramEntry>,
+    // `key -> src_hash` of custom shaders that failed to build, so a broken shader is reported once
+    // and not recompiled every frame.
+    failed_custom: HashMap<u64, u64>,
+    failed_custom_3d: HashMap<u64, u64>,
+    shader_errors: Vec<String>,
     mesh3d_cache: HashMap<usize, CachedMesh3D>,
     v3d_scratch: Vec<u8>,
     i3d_scratch: Vec<u8>,
@@ -248,6 +253,9 @@ impl GlBackend {
             user_textures: HashMap::new(),
             custom_programs: HashMap::new(),
             custom_3d_programs: HashMap::new(),
+            failed_custom: HashMap::new(),
+            failed_custom_3d: HashMap::new(),
+            shader_errors: Vec::new(),
             mesh3d_cache: HashMap::new(),
             v3d_scratch: Vec::with_capacity(4096),
             i3d_scratch: Vec::with_capacity(2048),
@@ -409,6 +417,19 @@ impl GlBackend {
                     }
                 }
             }
+        }
+    }
+
+    /// Drains compile / link errors of custom shader passes since the last call.
+    pub(crate) fn take_shader_errors(&mut self) -> Vec<String> {
+        core::mem::take(&mut self.shader_errors)
+    }
+
+    fn report_shader_error(&mut self, key: u64, err: &str) {
+        const MAX_PENDING: usize = 16;
+        if self.shader_errors.len() < MAX_PENDING {
+            self.shader_errors
+                .push(format!("custom shader 0x{key:X}: {err}"));
         }
     }
 
@@ -1842,6 +1863,9 @@ impl GlBackend {
                     continue;
                 }
                 let src_hash = hash_shader_pair(MESH3D_VERT_BODY, &cs.frag_glsl);
+                if self.failed_custom_3d.get(&cs.key) == Some(&src_hash) {
+                    continue;
+                }
                 let needs_compile = self
                     .custom_3d_programs
                     .get(&cs.key)
@@ -1850,9 +1874,15 @@ impl GlBackend {
                     if let Some(old) = self.custom_3d_programs.remove(&cs.key) {
                         self.ctx.delete_program(old.program);
                     }
-                    let Ok(np) = self.compile_program(MESH3D_VERT_BODY, &cs.frag_glsl) else {
-                        continue;
+                    let np = match self.compile_program(MESH3D_VERT_BODY, &cs.frag_glsl) {
+                        Ok(np) => np,
+                        Err(err) => {
+                            self.failed_custom_3d.insert(cs.key, src_hash);
+                            self.report_shader_error(cs.key, &err);
+                            continue;
+                        }
                     };
+                    self.failed_custom_3d.remove(&cs.key);
                     let entry = Custom3DProgramEntry {
                         src_hash,
                         program: np,
@@ -1986,6 +2016,9 @@ impl GlBackend {
             } => (vert_glsl.as_str(), frag_glsl.as_str(), *key),
         };
         let src_hash = hash_shader_pair(vert_src, frag_src);
+        if self.failed_custom.get(&key) == Some(&src_hash) {
+            return;
+        }
         let needs_compile = self
             .custom_programs
             .get(&key)
@@ -1994,9 +2027,15 @@ impl GlBackend {
             if let Some(old) = self.custom_programs.remove(&key) {
                 self.ctx.delete_program(old.program);
             }
-            let Ok(np) = self.compile_program(vert_src, frag_src) else {
-                return;
+            let np = match self.compile_program(vert_src, frag_src) {
+                Ok(np) => np,
+                Err(err) => {
+                    self.failed_custom.insert(key, src_hash);
+                    self.report_shader_error(key, &err);
+                    return;
+                }
             };
+            self.failed_custom.remove(&key);
             let entry = CustomProgramEntry {
                 src_hash,
                 program: np,

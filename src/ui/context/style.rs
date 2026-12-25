@@ -54,6 +54,10 @@ macro_rules! impl_style_methods {
             }
 
             /// Sets spacing between child nodes along the container's main axis.
+            ///
+            /// Negative values are supported: siblings overlap by `|v|` and the container's content
+            /// size shrinks by the same amount. The later sibling paints and hit-tests above the
+            /// earlier one, so in the overlap band it receives the pointer.
             pub fn gap(self, v: f32) -> Self {
                 self.ui.nodes[self.node_idx].style.gap = v;
                 self
@@ -382,6 +386,30 @@ macro_rules! impl_style_methods {
                 self
             }
 
+            /// Grows the pointer hit area by `px` logical points on every side without changing layout or paint.
+            ///
+            /// Use it to give thin controls a touch / VR laser friendly target. On a `slider` or
+            /// `range_slider` the slop is applied to the track node (like `.track_h`), so the visible
+            /// track keeps its thickness. The enlarged area is still clipped by scroll containers, and
+            /// widgets laid out later in the same layer keep priority where the areas overlap.
+            pub fn hit_slop(self, px: f32) -> Self {
+                let px = if px.is_finite() { px.max(0.0) } else { 0.0 };
+                let slider_children: Vec<usize> = self.ui.nodes[self.node_idx]
+                    .children
+                    .iter()
+                    .copied()
+                    .filter(|&cid| self.ui.nodes[cid].role == Role::Slider)
+                    .collect();
+                if slider_children.is_empty() {
+                    self.ui.nodes[self.node_idx].style.hit_slop = px;
+                } else {
+                    for cid in slider_children {
+                        self.ui.nodes[cid].style.hit_slop = px;
+                    }
+                }
+                self
+            }
+
             /// Marks this node non-blocking so clicks and scrolls pass through to underlying layers.
             pub fn passthrough(self) -> Self {
                 let n = &mut self.ui.nodes[self.node_idx];
@@ -519,6 +547,9 @@ macro_rules! impl_style_methods {
             }
 
             /// Sets uniform outer margin on all four sides in logical points.
+            ///
+            /// Margins (`m`, `mx`, `my`, `mt`, `mb`, `ml`, `mr`) accept negative values to pull a
+            /// node over its neighbour; paint and hit-test order still follows child order.
             pub fn m(self, all: f32) -> Self {
                 let s = &mut self.ui.nodes[self.node_idx].style;
                 s.margin_l = all;

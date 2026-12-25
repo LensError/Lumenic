@@ -453,6 +453,7 @@ impl OffscreenHost {
             surf.clear_color,
             surf.ui.draw_list(),
         );
+        surf.app.record_shader_errors(self.gl.take_shader_errors());
 
         let (rm, si, asz, aocc) = self.renderer.perf_snapshot();
         surf.ui.update_renderer_perf(rm, si, asz, aocc);
@@ -2531,5 +2532,52 @@ mod tests {
             center[0] < 60 && center[1] < 60 && center[2] < 60,
             "CSD icon interior should remain dark, got {center:?}"
         );
+    }
+
+    #[test]
+    fn offscreen_custom_shader_errors_are_reported_once_and_valid_shaders_draw() {
+        let mut host = match OffscreenHost::new() {
+            Ok(h) => h,
+            Err(e) => {
+                eprintln!("skipping custom shader error test (no GL driver): {e}");
+                return;
+            }
+        };
+        let id = host
+            .create_surface(OffscreenSurfaceConfig::new(64, 32).clear_color(Color::rgb(0, 0, 0)))
+            .expect("create surface");
+        const GOOD: &str =
+            "in vec2 v_uv; out vec4 frag_color; void main() { frag_color = vec4(1.0, 0.0, 0.0, 1.0); }";
+        // The undeclared `frag_color` is the classic mistake: the pass must report, not vanish.
+        const BAD: &str = "void main() { frag_color = vec4(1.0); }";
+        for _ in 0..5 {
+            host.step_frame_forced(id, 0.016, |ui, _app| {
+                ui.row(|ui| {
+                    ui.viewport("good", |c2d, _| c2d.shader(0xA1, GOOD, &[]))
+                        .w(32.0)
+                        .h(32.0)
+                        .no_bg()
+                        .borderless()
+                        .r(0.0);
+                    ui.viewport("bad", |c2d, _| c2d.shader(0xA2, BAD, &[]))
+                        .w(32.0)
+                        .h(32.0)
+                        .no_bg()
+                        .borderless()
+                        .r(0.0);
+                });
+            })
+            .expect("render frame");
+        }
+
+        let errors = host.surface(id).unwrap().app().shader_errors().to_vec();
+        assert_eq!(errors.len(), 1, "one failing source is reported exactly once: {errors:?}");
+        assert!(errors[0].contains("0xA2") && errors[0].contains("frag_color"), "{errors:?}");
+
+        let mut rgba = vec![0u8; host.surface(id).unwrap().rgba_byte_len()];
+        host.read_pixels_rgba_into(id, &mut rgba, false).expect("read pixels");
+        let px = |x: usize, y: usize| &rgba[(y * 64 + x) * 4..(y * 64 + x) * 4 + 3];
+        assert_eq!(px(16, 16), &[255, 0, 0], "valid pass draws");
+        assert_eq!(px(48, 16), &[0, 0, 0], "failed pass draws nothing");
     }
 }

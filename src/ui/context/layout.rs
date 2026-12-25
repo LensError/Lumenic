@@ -985,9 +985,15 @@ impl UiContext {
                 Role::SplitDivider => Some(CursorIcon::ResizeH),
                 _ => None,
             };
+            let slop = node.style.hit_slop.max(0.0);
             self.pending_hits.push(HitNode {
                 id: node.id,
-                bounds: hit_bounds,
+                bounds: Rect::new(
+                    hit_bounds.x - slop,
+                    hit_bounds.y - slop,
+                    hit_bounds.w + slop * 2.0,
+                    hit_bounds.h + slop * 2.0,
+                ),
                 clip: active_clip,
                 focusable: node.focusable,
                 enabled: node.enabled,
@@ -1777,7 +1783,7 @@ impl UiContext {
                     )
                     .snap(self.scale_factor);
                     let ratio = (sc.inner_h / sc.total_h.max(1.0)).clamp(0.05, 1.0);
-                    let thumb_h = (track_rect.h * ratio).clamp(20.0, track_rect.h);
+                    let thumb_h = (track_rect.h * ratio).max(20.0).min(track_rect.h);
                     let t = (sc.spring.value / sc.max_y).clamp(0.0, 1.0);
                     let thumb_y = track_rect.y + t * (track_rect.h - thumb_h);
                     let thumb_rect = Rect::new(
@@ -1843,7 +1849,7 @@ impl UiContext {
                     )
                     .snap(self.scale_factor);
                     let ratio = (sc.inner_w / sc.total_w.max(1.0)).clamp(0.05, 1.0);
-                    let thumb_w = (track_rect.w * ratio).clamp(20.0, track_rect.w);
+                    let thumb_w = (track_rect.w * ratio).max(20.0).min(track_rect.w);
                     let t = (sc.spring_x.value / sc.max_x).clamp(0.0, 1.0);
                     let thumb_x = track_rect.x + t * (track_rect.w - thumb_w);
                     let thumb_rect = Rect::new(

@@ -1912,4 +1912,175 @@ mod tests {
             "slider header label should use custom .fg() color"
         );
     }
+
+    #[test]
+    fn vertical_scrollbar_survives_a_track_shorter_than_the_minimum_thumb() {
+        let mut ui = UiContext::new();
+        for _ in 0..4 {
+            ui.begin_frame(300.0, 200.0, 1.0);
+            ui.col(|ui| {
+                ui.scroll("short_scroll", |ui| {
+                    for i in 0..20 {
+                        ui.txt(&format!("row {i}"));
+                    }
+                })
+                .h(19.0);
+            });
+            ui.end_frame();
+        }
+        ui.begin_frame(300.0, 200.0, 1.0);
+        ui.col(|ui| {
+            ui.hscroll("short_hscroll", |ui| {
+                ui.row(|ui| {
+                    for i in 0..40 {
+                        ui.txt(&format!("column {i}"));
+                    }
+                });
+            })
+            .w(19.0)
+            .h(60.0);
+        });
+        ui.end_frame();
+    }
+
+    #[test]
+    fn context_menu_anchored_lets_its_trigger_toggle_it_closed() {
+        use crate::ui::types::Rect;
+
+        fn frame(ui: &mut UiContext, open: &mut bool, anchored: bool) {
+            ui.begin_frame(400.0, 300.0, 1.0);
+            let trigger = ui.prev_rect_by_label("Open").unwrap_or(Rect::ZERO);
+            if ui.btn("Open").w(80.0).h(30.0).clicked() {
+                *open = !*open;
+            }
+            if anchored {
+                ui.context_menu_anchored("m", open, [10.0, 120.0], trigger, |ui| {
+                    ui.btn("Item");
+                });
+            } else {
+                ui.context_menu("m", open, [10.0, 120.0], |ui| {
+                    ui.btn("Item");
+                });
+            }
+            ui.end_frame();
+        }
+
+        fn click_trigger(ui: &mut UiContext, open: &mut bool, anchored: bool) {
+            let r = ui.prev_rect_by_label("Open").expect("trigger rect");
+            ui.on_pointer_move(r.x + r.w * 0.5, r.y + r.h * 0.5);
+            frame(ui, open, anchored);
+            ui.on_pointer_down(PointerButton::Left);
+            frame(ui, open, anchored);
+            ui.on_pointer_up(PointerButton::Left);
+            frame(ui, open, anchored);
+            frame(ui, open, anchored);
+        }
+
+        for (anchored, expect_closed_after_second_click) in [(true, true), (false, false)] {
+            let mut ui = UiContext::new();
+            let mut open = false;
+            frame(&mut ui, &mut open, anchored);
+            frame(&mut ui, &mut open, anchored);
+            click_trigger(&mut ui, &mut open, anchored);
+            assert!(open, "first click opens the menu (anchored={anchored})");
+            click_trigger(&mut ui, &mut open, anchored);
+            assert_eq!(
+                !open, expect_closed_after_second_click,
+                "second trigger click (anchored={anchored})"
+            );
+        }
+    }
+
+    #[test]
+    fn context_menu_anchored_still_dismisses_on_outside_press() {
+        use crate::ui::types::Rect;
+
+        let mut ui = UiContext::new();
+        let mut open = true;
+        let frame = |ui: &mut UiContext, open: &mut bool| {
+            ui.begin_frame(400.0, 300.0, 1.0);
+            let trigger = ui.prev_rect_by_label("Open").unwrap_or(Rect::ZERO);
+            ui.btn("Open").w(80.0).h(30.0);
+            ui.context_menu_anchored("m", open, [10.0, 120.0], trigger, |ui| {
+                ui.btn("Item");
+            });
+            ui.end_frame();
+        };
+        frame(&mut ui, &mut open);
+        frame(&mut ui, &mut open);
+        ui.on_pointer_move(380.0, 20.0);
+        frame(&mut ui, &mut open);
+        ui.on_pointer_down(PointerButton::Left);
+        frame(&mut ui, &mut open);
+        assert!(!open, "press away from both menu and trigger must dismiss");
+    }
+
+    #[test]
+    fn hit_slop_enlarges_the_slider_hit_area_without_touching_layout() {
+        fn slider_frame(ui: &mut UiContext, slop: f32, v: &mut f32) {
+            ui.begin_frame(300.0, 200.0, 1.0);
+            let b = ui.slider("vol", v, 0.0..=1.0).track_h(6.0);
+            if slop > 0.0 {
+                b.hit_slop(slop);
+            }
+            ui.end_frame();
+        }
+
+        let mut heights = [0.0f32; 2];
+        let mut hovered = [false; 2];
+        for (i, slop) in [0.0f32, 9.0].into_iter().enumerate() {
+            let mut ui = UiContext::new();
+            let mut v = 0.5;
+            slider_frame(&mut ui, slop, &mut v);
+            slider_frame(&mut ui, slop, &mut v);
+            let node = ui
+                .semantics()
+                .iter()
+                .find(|n| n.role == crate::ui::draw::Role::Slider)
+                .expect("slider node")
+                .clone();
+            heights[i] = node.bounds.h;
+            ui.on_pointer_move(node.bounds.x + node.bounds.w * 0.5, node.bounds.y - 6.0);
+            slider_frame(&mut ui, slop, &mut v);
+            hovered[i] = ui.hovered_id() == Some(node.id);
+        }
+        assert_eq!(heights[0], heights[1], "hit_slop must not change layout");
+        assert!(!hovered[0], "6px above a 14px node misses without slop");
+        assert!(hovered[1], "6px above the node is inside a 9px slop");
+    }
+
+    #[test]
+    fn negative_gap_overlaps_siblings_and_later_sibling_wins_hits() {
+        fn frame(ui: &mut UiContext) {
+            ui.begin_frame(300.0, 200.0, 1.0);
+            ui.col(|ui| {
+                ui.btn("Top").w(100.0).h(20.0);
+                ui.btn("Bottom").w(100.0).h(20.0);
+            })
+            .gap(-2.0);
+            ui.end_frame();
+        }
+
+        let mut ui = UiContext::new();
+        frame(&mut ui);
+        frame(&mut ui);
+        let find = |ui: &UiContext, label: &str| {
+            ui.semantics()
+                .iter()
+                .find(|n| n.label == label)
+                .expect("button")
+                .clone()
+        };
+        let top = find(&ui, "Top");
+        let bottom = find(&ui, "Bottom");
+        assert!(
+            (bottom.bounds.y - (top.bounds.y + top.bounds.h - 2.0)).abs() < 0.01,
+            "gap(-2) must pull the second sibling 2px over the first: {:?} {:?}",
+            top.bounds,
+            bottom.bounds
+        );
+        ui.on_pointer_move(top.bounds.x + 10.0, top.bounds.y + top.bounds.h - 1.0);
+        frame(&mut ui);
+        assert_eq!(ui.hovered_id(), Some(bottom.id), "overlap band hit-tests to the later sibling");
+    }
 }

@@ -186,11 +186,32 @@ impl UiContext {
     ///
     /// Automatically clamps to the viewport so it never clips off the bottom/right edges,
     /// and dismisses cleanly on `Escape` or outside click.
+    ///
+    /// A button that toggles `open` cannot close its own menu with this variant: the press counts as
+    /// an outside click, then the button's `clicked()` reopens it. Use
+    /// [`UiContext::context_menu_anchored`] for trigger-owned menus.
     pub fn context_menu<F: FnOnce(&mut UiContext)>(
         &mut self,
         id_label: &str,
         open: &mut bool,
         anchor: [f32; 2],
+        f: F,
+    ) -> StyleBuilder<'_> {
+        self.context_menu_anchored(id_label, open, anchor, Rect::ZERO, f)
+    }
+
+    /// [`UiContext::context_menu`] for a menu opened by a trigger widget.
+    ///
+    /// Presses inside `trigger` (typically `resp.prev_rect()` of the opening button) never count as
+    /// outside clicks, so the trigger can toggle `open` itself: the first click opens the menu and
+    /// the next click on the same trigger closes it. Presses elsewhere outside the menu still
+    /// dismiss it, and `Escape` still dismisses it. An empty `trigger` (`Rect::ZERO`) excludes nothing.
+    pub fn context_menu_anchored<F: FnOnce(&mut UiContext)>(
+        &mut self,
+        id_label: &str,
+        open: &mut bool,
+        anchor: [f32; 2],
+        trigger: Rect,
         f: F,
     ) -> StyleBuilder<'_> {
         let menu_id = self.ids.id(id_label);
@@ -237,7 +258,7 @@ impl UiContext {
         let prev_rect = self.prev_rects.get(&menu_id).copied();
         let clicked_outside = if let (Some([px, py]), Some(r)) = (self.just_pressed_pos, prev_rect)
         {
-            !r.contains(px, py)
+            !r.contains(px, py) && !trigger.contains(px, py)
         } else {
             false
         };

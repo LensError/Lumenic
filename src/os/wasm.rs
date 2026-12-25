@@ -471,6 +471,7 @@ impl<F: FnMut(&mut UiContext, &mut App)> ApplicationHandler<UserEvent> for WasmA
                     self.ui.theme(),
                     self.ui.draw_list(),
                 );
+                self.app.record_shader_errors(gl.take_shader_errors());
                 let (rm, si, asz, aocc) = self.renderer.perf_snapshot();
                 self.ui.update_renderer_perf(rm, si, asz, aocc);
                 let (gms, gbytes) = self.renderer.gpu_telemetry();

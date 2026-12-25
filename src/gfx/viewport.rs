@@ -534,20 +534,33 @@ impl Canvas2D {
     /// Executes a custom GLSL fragment shader pass over the viewport rect.
     ///
     /// # GLSL Contract
-    /// Lumenic automatically prepends `#version 330 core` (desktop OpenGL) or
-    /// `#version 300 es\nprecision highp float;` (GLES 3.0 / WebGL 2). Do **not**
-    /// include `#version` or `precision` lines in `frag_glsl`.
+    /// Lumenic prepends only the version header: `#version 330 core` (desktop OpenGL) or
+    /// `#version 300 es\nprecision highp float;\nprecision highp int;\n` (GLES 3.0 / WebGL 2).
+    /// Do **not** include `#version` or `precision` lines in `frag_glsl`. Everything else is
+    /// **declared by your shader**: write `out vec4 frag_color;` (`gl_FragColor` is not available
+    /// in a core profile), and declare each input and built-in uniform you read.
     ///
-    /// - **Vertex input:** `in vec2 v_uv;` (`0.0..=1.0` across the viewport rect, top-left to bottom-right).
-    /// - **Fragment output:** `out vec4 frag_color;` (do not use `gl_FragColor`).
-    /// - **Built-in uniforms:**
+    /// - **Input:** `in vec2 v_uv;` (`0.0..=1.0` across the viewport rect, top-left to bottom-right).
+    /// - **Output:** `out vec4 frag_color;` (straight alpha, blended over the viewport).
+    /// - **Built-in uniforms (declare the ones you use):**
     ///   - `uniform vec4 u_rect;` (`[x, y, w, h]` in physical pixels)
     ///   - `uniform vec2 u_viewport;` (window framebuffer `[w, h]` in physical pixels)
     ///   - `uniform vec2 u_resolution;` (viewport `[w, h]` in physical pixels)
     ///   - `uniform float u_time;` (elapsed seconds)
     ///   - `uniform vec2 u_pointer;` (pointer position in physical pixels)
     ///   - `uniform vec2 u_scroll;` (frame scroll delta)
-    ///   - `uniform float u_uniforms[N];` (bound from `uniforms` slice)
+    ///   - `uniform float u_uniforms[N];` (bound from the `uniforms` slice; `N` must be at least `uniforms.len()`)
+    ///
+    /// ```glsl
+    /// in vec2 v_uv;
+    /// out vec4 frag_color;
+    /// uniform float u_time;
+    /// void main() { frag_color = vec4(v_uv, 0.5 + 0.5 * sin(u_time), 1.0); }
+    /// ```
+    ///
+    /// # Errors
+    /// A source that fails to compile or link draws nothing. The driver log is reported once per
+    /// distinct source through [`crate::App::shader_errors`] (and to stderr on native targets).
     ///
     /// # Compositing & `--inspect`
     /// Custom shader passes execute before [`Scene3D`] passes in the same `ui.viewport`,
@@ -566,11 +579,11 @@ impl Canvas2D {
 
     /// Executes a custom vertex + fragment GLSL shader pass over the viewport rect.
     ///
-    /// Uses the same `#version` injection, `out vec4 frag_color;`, and built-in uniforms
-    /// (`u_rect`, `u_viewport`, `u_resolution`, `u_time`, `u_pointer`, `u_scroll`, `u_uniforms`)
-    /// as [`Canvas2D::shader`]. The built-in quad vertex stream provides
-    /// `layout(location = 0) in vec2 a_pos;` (`0.0..=1.0`).
-    /// Skipped in CPU-only `--inspect` mode.
+    /// Same header injection, declaration rules, built-in uniforms and error reporting as
+    /// [`Canvas2D::shader`]. The built-in quad vertex stream feeds
+    /// `layout(location = 0) in vec2 a_pos;` (`0.0..=1.0`); your vertex shader declares it, declares
+    /// the varyings it passes on, and must write `gl_Position` in clip space. Skipped in CPU-only
+    /// `--inspect` mode.
     pub fn shader_vf(&mut self, key: u64, vert_glsl: &str, frag_glsl: &str, uniforms: &[f32]) {
         self.cmds.push(Canvas2DCmd::CustomShader {
             key,
@@ -584,12 +597,17 @@ impl Canvas2D {
     /// Issues a single instanced GPU draw call (`vertexAttribDivisor`) over custom vertices
     /// and per-instance float payloads.
     ///
+    /// `vertices` is drawn as `GL_TRIANGLES` (a quad is two triangles, six vertices) once per
+    /// instance, with straight-alpha blending over the viewport. Header injection, declaration
+    /// rules, built-in uniforms and error reporting match [`Canvas2D::shader`]; the vertex shader
+    /// must write `gl_Position` in clip space.
+    ///
     /// # GLSL Attribute & Uniform Contract
-    /// Uses the same `#version` injection, `out vec4 frag_color;`, and built-in uniforms as
-    /// [`Canvas2D::shader`]:
     /// - `layout(location = 0) in vec4 a_vertex;` (per-vertex `[f32; 4]` from `vertices`)
     /// - `layout(location = 1..=6) in vec4 ...;` (per-instance attributes with divisor `1`,
     ///   packed in 4-float chunks from `instances` up to `stride_floats`, max 6 slots / 24 floats)
+    /// - Declare `uniform vec4 u_rect; uniform vec2 u_viewport;` to map viewport-local physical
+    ///   pixels to clip space: `ndc = (u_rect.xy + local) / u_viewport * 2.0 - 1.0; ndc.y = -ndc.y;`
     ///
     /// Skipped in CPU-only `--inspect` mode.
     #[allow(clippy::too_many_arguments)]
@@ -2064,9 +2082,11 @@ impl Scene3D {
     /// Queues `mesh` to render at `node`'s world transform with a custom GLSL fragment shader.
     ///
     /// ### GLSL Shader Contract
-    /// Lumenic automatically prepends `#version 330 core` (desktop) or
+    /// Lumenic prepends only `#version 330 core` (desktop) or
     /// `#version 300 es\nprecision highp float;\nprecision highp int;\n` (WebGL 2 / GLES 3).
-    /// Do **not** include a `#version` line in `frag_glsl`.
+    /// Do **not** include a `#version` line in `frag_glsl`; declare every input, the output and each
+    /// uniform you read exactly as listed below. A source that fails to build draws nothing and is
+    /// reported through [`crate::App::shader_errors`].
     ///
     /// | Direction | Declaration | Description |
     /// |---|---|---|

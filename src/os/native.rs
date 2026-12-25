@@ -457,6 +457,7 @@ impl<F: FnMut(&mut UiContext, &mut App)> OsAppRunner<F> {
                 win.ui.theme(),
                 win.ui.draw_list(),
             );
+            self.app.record_shader_errors(gl.take_shader_errors());
             let (rm, si, asz, aocc) = self.renderer.perf_snapshot();
             win.ui.update_renderer_perf(rm, si, asz, aocc);
             let (gms, gbytes) = self.renderer.gpu_telemetry();
@@ -591,6 +592,7 @@ impl<F: FnMut(&mut UiContext, &mut App)> OsAppRunner<F> {
                                 win.ui.theme(),
                                 win.ui.draw_list(),
                             );
+                            self.app.record_shader_errors(gl.take_shader_errors());
                             let (rm, si, asz, aocc) = self.renderer.perf_snapshot();
                             win.ui.update_renderer_perf(rm, si, asz, aocc);
                             let _ = win.surface.swap_buffers(ctx);

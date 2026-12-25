@@ -163,12 +163,34 @@ pub struct App {
     next_texture_id: u64,
     texture_sizes: HashMap<TextureId, [u32; 2]>,
     texture_ops: Vec<TextureOp>,
+    shader_errors: Vec<String>,
     route_path: String,
     route_history: Vec<String>,
     pub(crate) modifiers: Modifiers,
 }
 
 impl App {
+    /// Compile / link errors of custom GLSL passes (`Canvas2D::shader`, `shader_vf`, `draw_instanced`,
+    /// `Scene3D::draw_mesh_shader`), newest last, capped at 8 entries.
+    ///
+    /// A pass whose source fails to build draws nothing; the log from the GL driver lands here once
+    /// per distinct shader source (and is printed to stderr on native targets) instead of vanishing.
+    pub fn shader_errors(&self) -> &[String] {
+        &self.shader_errors
+    }
+
+    pub(crate) fn record_shader_errors(&mut self, errors: Vec<String>) {
+        const MAX_KEPT: usize = 8;
+        for err in errors {
+            #[cfg(not(target_arch = "wasm32"))]
+            eprintln!("lumenic: {err}");
+            if self.shader_errors.len() == MAX_KEPT {
+                self.shader_errors.remove(0);
+            }
+            self.shader_errors.push(err);
+        }
+    }
+
     /// Requests clean application shutdown after the current frame.
     pub fn request_exit(&mut self) {
         self.exit_requested = true;
