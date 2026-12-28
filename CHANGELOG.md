@@ -34,6 +34,9 @@ Plain shorthands (`ui.btn`, `ui.toggle`, `ui.checkbox`, `ui.slider`, `ui.input`,
 - `inspect_to_files` snaps springs and tweens to their targets so animated overlays render at rest.
 
 ### Added
+- `TextInputResponse` (from `input`, `password_input`, `textarea`, `TextInput`, `TextArea`) exposes
+  `clicked()`, `double_clicked()` and `right_clicked()`. `clicked()` fires on every pointer tap,
+  including taps on an already-focused input, so hosts can reopen an on-screen keyboard.
 - Workspace crates: `lumenic-core` (types, ids, physics, text editing, rich spans), `lumenic-net`
   (HTTP/1.1 + WebSocket, feature `network`), `lumenic-md` (Markdown + syntax highlighting,
   feature `markdown`). Optional `a11y` feature (AccessKit).

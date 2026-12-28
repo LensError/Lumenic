@@ -1998,6 +1998,31 @@ impl TextInputResponse<'_> {
             && self.ui.focused_id == Some(id)
     }
 
+    /// Returns `true` on the frame the pointer clicks or taps this text input, even when it is
+    /// already focused (e.g. to reopen an on-screen keyboard). Keyboard input never sets it.
+    pub fn clicked(&self) -> bool {
+        let id = self.id();
+        self.ui.nodes[self.node_idx].enabled
+            && !self.ui.prev_disabled_ids.contains(&id)
+            && self.ui.clicked_id == Some(id)
+    }
+
+    /// Returns `true` if this text input was double-clicked in this frame.
+    pub fn double_clicked(&self) -> bool {
+        let id = self.id();
+        self.ui.nodes[self.node_idx].enabled
+            && !self.ui.prev_disabled_ids.contains(&id)
+            && self.ui.double_clicked_id == Some(id)
+    }
+
+    /// Returns `true` if this text input was right-clicked in this frame.
+    pub fn right_clicked(&self) -> bool {
+        let id = self.id();
+        self.ui.nodes[self.node_idx].enabled
+            && !self.ui.prev_disabled_ids.contains(&id)
+            && self.ui.right_clicked_id == Some(id)
+    }
+
     /// Returns `true` if the pointer is currently hovering over this text input.
     pub fn hovered(&self) -> bool {
         let id = self.id();

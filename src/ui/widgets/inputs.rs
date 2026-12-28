@@ -768,6 +768,39 @@ mod tests {
     use crate::ui::types::PointerButton;
 
     #[test]
+    fn text_input_reports_clicks_even_while_already_focused() {
+        let mut ui = UiContext::new();
+        let mut state = TextEditState::new();
+        let frame = |ui: &mut UiContext, state: &mut TextEditState| -> (bool, bool) {
+            ui.begin_frame(400.0, 200.0, 1.0);
+            let resp = ui.input("kb_in", state);
+            let out = (resp.clicked(), resp.focused());
+            ui.end_frame();
+            out
+        };
+        assert_eq!(frame(&mut ui, &mut state), (false, false));
+        let b = ui
+            .semantics()
+            .iter()
+            .find(|n| n.label == "kb_in")
+            .expect("kb_in node")
+            .bounds;
+        let tap = |ui: &mut UiContext| {
+            ui.on_pointer_move(b.x + 8.0, b.y + b.h * 0.5);
+            ui.on_pointer_down(PointerButton::Left);
+            ui.on_pointer_up(PointerButton::Left);
+        };
+
+        tap(&mut ui);
+        assert_eq!(frame(&mut ui, &mut state), (true, true));
+        assert_eq!(frame(&mut ui, &mut state), (false, true));
+
+        // A second tap on the already-focused input fires again.
+        tap(&mut ui);
+        assert_eq!(frame(&mut ui, &mut state), (true, true));
+    }
+
+    #[test]
     fn text_input_custom_caret_placeholder_selection_focus_border_and_style() {
         let mut ui = UiContext::new();
         let mut state = TextEditState::new();
