@@ -1,4 +1,5 @@
 //! Zero-dependency core primitives shared across the Lumenic workspace.
+#![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
 /// Bounded generic undo/redo history stack.

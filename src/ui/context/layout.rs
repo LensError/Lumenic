@@ -1021,16 +1021,9 @@ impl UiContext {
                             .style
                             .height
                             .or_else(|| h_frac.map(|f| (inner_h * f).max(0.0)));
-                        let ch = c_exp_h.unwrap_or_else(|| {
-                            if let Some(r) = c_aspect {
-                                if r > 0.0 {
-                                    col_w / r
-                                } else {
-                                    row_h
-                                }
-                            } else {
-                                row_h
-                            }
+                        let ch = c_exp_h.unwrap_or(match c_aspect {
+                            Some(r) if r > 0.0 => col_w / r,
+                            _ => row_h,
                         });
                         let [ox, oy] = offset.unwrap_or([0.0, 0.0]);
                         let cx = inner_x + (col_idx as f32) * (col_w + gap) + ox;

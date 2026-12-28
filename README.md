@@ -91,7 +91,7 @@ Build minimal binaries with `--no-default-features` when dialogs, clipboard, sys
 
 Applications launched via `lumenic::run` support built-in diagnostics and JSON-RPC 2.0 UI automation on native targets:
 
-- `F12`: Toggle the live telemetry HUD (layout/UI/GPU timings, draw calls, SDF instance count, arena usage, glyph atlas occupancy).
+- `F12`: Toggle the live telemetry HUD (layout/UI/GPU timings, draw calls, SDF instance count, layout node pool usage, glyph atlas occupancy).
 - `--inspect [--out-png <path>] [--out-json <path>]`: Render a single frame offscreen and write PNG + semantic `layout.json`.
 - `--mcp`: Run the headless stdio JSON-RPC 2.0 MCP server (`ui_tree`, `ui_screenshot`, `ui_click`, `ui_type`, `ui_key`, `ui_scroll`, `ui_set_theme`, `ui_step_frames`, `ui_perf`, `ui_close`).
 - `--mcp-live` (or `--mcp --headed`): Open the desktop window and accept live JSON-RPC 2.0 commands over stdio.
@@ -112,6 +112,8 @@ Full API documentation is maintained in rustdoc comments across the crate:
 ```sh
 cargo doc -p lumenic --no-deps --open
 ```
+
+Release notes and the 0.1.x -> 0.2.0 migration table are in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## License
 

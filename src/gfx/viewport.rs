@@ -1887,7 +1887,10 @@ pub struct SceneSnapshot {
 #[cfg(feature = "gltf")]
 #[derive(Clone, Debug, Default)]
 pub struct LoadedGltf {
+    /// One mesh per glTF mesh (primitives merged), in glTF order; meshes without positions are
+    /// skipped, so indices may not match glTF mesh indices.
     pub meshes: Vec<MeshId>,
+    /// Scene nodes created for the asset's node hierarchy, in glTF node order.
     pub nodes: Vec<NodeId>,
 }
 

@@ -1,4 +1,5 @@
 //! Lightweight Markdown parser and multi-language syntax highlighter for Lumenic.
+#![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
 use lumenic_core::{Color, OwnedSpan, SpanKind, Theme};

@@ -65,6 +65,7 @@
 //! - `ui_step_frames`: Advances physics and UI frames (`"count": 1..=1000`, `"dt": 0.016`).
 //! - `ui_perf`: Returns frame/layout/render timings, draw calls, SDF instance count, layout pool usage, and glyph atlas occupancy.
 //! - `ui_close`: Requests clean application exit (`{"closing":true}`).
+#![warn(missing_docs)]
 
 mod gfx;
 mod os;

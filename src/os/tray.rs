@@ -7,15 +7,22 @@ use crate::gfx::image::decode_image;
 pub enum TrayMenuItem {
     /// Standard clickable menu item with a caller-defined `id` and display `label`.
     Item {
+        /// Caller-defined id reported back in [`TrayEvent`] when clicked.
         id: String,
+        /// Display text.
         label: String,
+        /// Whether the item can be clicked.
         enabled: bool,
     },
     /// Checkable menu item with a caller-defined `id`, `label`, and `checked` state.
     Check {
+        /// Caller-defined id reported back in [`TrayEvent`] when toggled.
         id: String,
+        /// Display text.
         label: String,
+        /// Current check state.
         checked: bool,
+        /// Whether the item can be toggled.
         enabled: bool,
     },
     /// Horizontal menu separator.
