@@ -1,35 +1,86 @@
+mod builders;
+mod charts;
 mod containers;
 mod controls;
+mod creative;
 mod data;
+mod dock;
 mod feedback;
+mod forms;
 mod inputs;
+#[cfg(feature = "markdown")]
 mod markdown;
+mod navigation;
+mod overlays;
+mod virtual_tree;
 
+pub use builders::{
+    Button, Checkbox, ColorPicker, ColorPickerStyle, Combobox, Dropdown, Keybind, KeybindChord,
+    NumberInput, Numeric, Radio, RadioGroup, RangeSlider, Slider, SplitPane, Toggle,
+};
+pub use charts::{BarChart, ChartResponse, ChartSeries, ChartStyle, LineChart};
+pub use containers::{
+    Accordion, CollapsingHeader, CollapsingStyle, MenuBar, MenuBarScope, MenuScope, MenuStyle,
+    Modal, SegmentedControl, TabResponse, Tabs, TabsStyle, TreeNode, TreeStyle,
+};
 pub use controls::DropdownStyle;
+pub use creative::{Knob, KnobStyle, XyPad, XyPadStyle};
 pub use data::{TableColumn, TableState};
-pub use feedback::{ToastCloseStyle, ToastCorner, ToastItem, ToastLevel, ToastQueue, ToastStyle};
+pub use dock::{DockArea, DockAxis, DockNode, DockResponse, DockStyle, DockTree, DockZone, TabId};
+pub use feedback::{
+    ProgressBar, Spinner, ToastCloseStyle, ToastCorner, ToastItem, ToastLevel, ToastQueue,
+    ToastStyle,
+};
+pub use forms::{
+    Alert, AlertLevel, AlertResponse, AlertStyle, Chip, ChipResponse, ChipStyle, FieldState,
+    FormField, FormFieldStyle, InlineEdit, InlineEditResponse, InlineEditStyle, MultiSelect,
+    SearchInput, SearchInputResponse, SearchInputStyle, TagInput,
+};
+pub use inputs::{TextArea, TextInput};
+#[cfg(feature = "markdown")]
+pub use markdown::{CodeBlock, Markdown, MarkdownStyle, SyntaxPalette};
+pub use navigation::{
+    Breadcrumb, BreadcrumbStyle, CalendarDate, DatePicker, DatePickerStyle, Pagination,
+    PaginationStyle, StepStatus, Stepper, StepperStyle, TimeOfDay, TimePicker,
+};
+pub use overlays::{
+    fuzzy_match, CommandItem, CommandPalette, CommandPaletteStyle, Drawer, DrawerSide, DrawerStyle,
+    FuzzyMatch, Popover, PopoverPlacement, PopoverStyle,
+};
+pub use virtual_tree::{VirtualTree, VirtualTreeItem, VirtualTreeState};
 
 use core::ops::RangeInclusive;
 
 use crate::gfx::image::GifFrame;
-use crate::gfx::viewport::{Canvas2D, Canvas2DCmd, Scene3D, SceneSnapshot};
+use crate::gfx::viewport::{Canvas2D, Scene3D, SceneSnapshot};
 use crate::os::App;
-use crate::ui::context::{AxisKind, ButtonResponse, LayoutNode, Style, StyleBuilder, UiContext};
-use crate::ui::draw::{OwnedSpan, Role, SpanKind};
+use crate::ui::context::{
+    AxisKind, ButtonResponse, LayoutNode, NodePayload, OverlayEntry, OverlayKind, Style,
+    StyleBuilder, TextInputResponse, UiContext,
+};
+#[cfg(feature = "markdown")]
+use crate::ui::draw::{OwnedSpan, SpanKind};
+use crate::ui::draw::{Role, StrokeSegment};
 use crate::ui::text_edit::TextEditState;
 use crate::ui::types::{
-    Align, Camera3D, Color, Key, Modifiers, Rect, RectShape, TextAlign, TextureId, Theme,
+    Camera3D, Color, CursorIcon, Key, Modifiers, Rect, RectShape, TextAlign, TextureId, Theme,
 };
 
-pub(crate) fn checkbox_mark_cmds(w: f32, h: f32, color: Color) -> Vec<Canvas2DCmd> {
-    let mut c = Canvas2D::new([0.0, 0.0]);
-    let stroke = (w.min(h) * (2.0 / 18.0)).max(1.5);
-    let p0 = [w * (4.0 / 18.0), h * (9.5 / 18.0)];
-    let p1 = [w * (7.8 / 18.0), h * (13.0 / 18.0)];
-    let p2 = [w * (14.2 / 18.0), h * (5.2 / 18.0)];
-    c.line(p0, p1, stroke, color);
-    c.line(p1, p2, stroke, color);
-    c.cmds
+pub(crate) fn checkbox_mark_segments(color: Color) -> Vec<StrokeSegment> {
+    vec![
+        StrokeSegment {
+            p0: [4.0 / 18.0, 9.5 / 18.0],
+            p1: [7.8 / 18.0, 13.0 / 18.0],
+            width: 2.0 / 18.0,
+            color,
+        },
+        StrokeSegment {
+            p0: [7.8 / 18.0, 13.0 / 18.0],
+            p1: [14.2 / 18.0, 5.2 / 18.0],
+            width: 2.0 / 18.0,
+            color,
+        },
+    ]
 }
 
 /// Computes the visible `[start, end)` row range from cumulative heights via `O(log N)` binary search.
@@ -53,38 +104,12 @@ fn emit_vlist_spacer(ui: &mut UiContext, label: &str, height: f32) {
         return;
     }
     let id = ui.ids.id(label);
-    ui.alloc_node(
-        LayoutNode {
-            id,
-            role: Role::Container,
-            kind: AxisKind::Leaf,
-            style: Style {
-                height: Some(height),
-                ..Style::default()
-            },
-            label: String::from(label),
-            semantic_value: None,
-            text: None,
-            rich_spans: None,
-            rich_links: Vec::new(),
-            sparkline_samples: None,
-            image_tex: None,
-            viewport_data: None,
-            is_scroll: false,
-            scroll_offset_y: 0.0,
-            focusable: false,
-            hit_testable: false,
-            enabled: false,
-            is_overlay: false,
-            children: Vec::new(),
-            intrinsic_w: 0.0,
-            intrinsic_h: height,
-            content_w: 0.0,
-            content_h: height,
-            rect: Rect::ZERO,
-        },
-        true,
-    );
+    let mut node = LayoutNode::new_leaf(id, Role::Container, String::from(label));
+    node.style.height = Some(height);
+    node.enabled = false;
+    node.intrinsic_h = height;
+    node.content_h = height;
+    ui.alloc_node(node, true);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,74 +120,65 @@ enum ChevronDir {
 }
 
 fn emit_chevron_icon(ui: &mut UiContext, id_label: &str, dir: ChevronDir, size: f32, color: Color) {
-    let mut c = Canvas2D::new([0.0, 0.0]);
     let s = size.max(8.0);
-    let mid = s * 0.5;
-    let d = s * 0.24;
-    match dir {
-        ChevronDir::Down => {
-            let p0 = [mid - d, mid - d * 0.45];
-            let p1 = [mid, mid + d * 0.55];
-            let p2 = [mid + d, mid - d * 0.45];
-            c.line(p0, p1, 1.6, color);
-            c.line(p1, p2, 1.6, color);
-        }
-        ChevronDir::Up => {
-            let p0 = [mid - d, mid + d * 0.45];
-            let p1 = [mid, mid - d * 0.55];
-            let p2 = [mid + d, mid + d * 0.45];
-            c.line(p0, p1, 1.6, color);
-            c.line(p1, p2, 1.6, color);
-        }
-        ChevronDir::Right => {
-            let p0 = [mid - d * 0.45, mid - d];
-            let p1 = [mid + d * 0.55, mid];
-            let p2 = [mid - d * 0.45, mid + d];
-            c.line(p0, p1, 1.6, color);
-            c.line(p1, p2, 1.6, color);
-        }
-    }
-    let cid = ui.ids.id(id_label);
-    ui.alloc_node(
-        LayoutNode {
-            id: cid,
-            role: Role::Viewport,
-            kind: AxisKind::Leaf,
-            style: Style {
-                width: Some(s),
-                height: Some(s),
-                ..Style::default()
+    let w_norm = (1.6 / s).clamp(0.08, 0.22);
+    let segments = match dir {
+        ChevronDir::Down => vec![
+            StrokeSegment {
+                p0: [0.26, 0.39],
+                p1: [0.50, 0.63],
+                width: w_norm,
+                color,
             },
-            label: String::new(),
-            semantic_value: None,
-            text: None,
-            rich_spans: None,
-            rich_links: Vec::new(),
-            sparkline_samples: None,
-            image_tex: None,
-            viewport_data: Some((
-                c.cmds,
-                SceneSnapshot {
-                    camera: Camera3D::default(),
-                    draws: Vec::new(),
-                    msaa_samples: 4,
-                },
-            )),
-            is_scroll: false,
-            scroll_offset_y: 0.0,
-            focusable: false,
-            hit_testable: false,
-            enabled: true,
-            is_overlay: false,
-            children: Vec::new(),
-            intrinsic_w: s,
-            intrinsic_h: s,
-            content_w: s,
-            content_h: s,
-            rect: Rect::ZERO,
-        },
-        true,
-    );
+            StrokeSegment {
+                p0: [0.50, 0.63],
+                p1: [0.74, 0.39],
+                width: w_norm,
+                color,
+            },
+        ],
+        ChevronDir::Up => vec![
+            StrokeSegment {
+                p0: [0.26, 0.61],
+                p1: [0.50, 0.37],
+                width: w_norm,
+                color,
+            },
+            StrokeSegment {
+                p0: [0.50, 0.37],
+                p1: [0.74, 0.61],
+                width: w_norm,
+                color,
+            },
+        ],
+        ChevronDir::Right => vec![
+            StrokeSegment {
+                p0: [0.39, 0.26],
+                p1: [0.63, 0.50],
+                width: w_norm,
+                color,
+            },
+            StrokeSegment {
+                p0: [0.63, 0.50],
+                p1: [0.39, 0.74],
+                width: w_norm,
+                color,
+            },
+        ],
+    };
+    let cid = ui.ids.id(id_label);
+    let mut node = LayoutNode::new_leaf(cid, Role::Container, String::new());
+    node.style.width = Some(s);
+    node.style.height = Some(s);
+    node.payload = NodePayload::Segments {
+        segments,
+        normalized: true,
+    };
+    node.intrinsic_w = s;
+    node.intrinsic_h = s;
+    node.content_w = s;
+    node.content_h = s;
+    ui.alloc_node(node, true);
 }
 
 #[cfg(test)]
@@ -539,15 +555,17 @@ mod tests {
                      m_open: &mut bool,
                      clicks: &mut u32| {
             ui.begin_frame(400.0, 300.0, 1.0);
-            ui.checkbox("Select Account", chk)
+            super::Checkbox::new("Select Account", chk)
                 .box_size(16.0)
-                .sz(12.0)
-                .fg(Color::WHITE);
-            ui.toggle("LensError", t)
+                .font_size(12.0)
+                .fg(Color::WHITE)
+                .show(ui);
+            super::Toggle::new("LensError", t)
                 .switch_size(32.0, 18.0)
                 .track_bg(Color::from_hex(0x2563EB))
                 .thumb_bg(Color::WHITE)
-                .sz(12.0);
+                .font_size(12.0)
+                .show(ui);
             if ui.btn("Launch").enabled(false).clicked() {
                 *clicks += 1;
             }
@@ -617,7 +635,7 @@ mod tests {
 
     #[test]
     fn toggle_scoped_springs_disabled_thumb_scaled_checkbox_and_modal_wrap() {
-        use crate::gfx::viewport::{Canvas2DCmd, Material, MeshData, Transform3D};
+        use crate::gfx::viewport::{Material, MeshData, Transform3D};
         use crate::ui::text_edit::TextEditState;
         use crate::ui::types::RectShape;
 
@@ -635,7 +653,9 @@ mod tests {
             ui.toggle("Toggle One", &mut t1);
             ui.toggle("Toggle Two", &mut t2);
             ui.toggle("Disabled Toggle", &mut t_dis).enabled(false);
-            ui.checkbox("Large Checkbox", &mut chk_big).box_size(24.0);
+            super::Checkbox::new("Large Checkbox", &mut chk_big)
+                .box_size(24.0)
+                .show(&mut ui);
             ui.viewport("spin_vp", |_, s3d| {
                 let m = *cube_mesh.get_or_insert_with(|| s3d.register_mesh(MeshData::cube(1.0)));
                 let n = s3d.create_node(None, Transform3D::from_euler_xyz(0.1, 0.2, 0.3));
@@ -682,11 +702,13 @@ mod tests {
         // Disabled toggle thumb uses muted color rather than bright white.
         assert_eq!(circles[2].1, ui.theme().text_muted);
 
-        // Large Checkbox (24x24) checkmark scales beyond 18x18 coordinates (p2.x > 18.0).
+        // Large Checkbox (24x24) checkmark scales cleanly via normalized DrawCmd::Segments inside a 24x24 rect.
         let scaled_mark = ui.draw_list().base_cmds.iter().any(|cmd| match cmd {
-            DrawCmd::Viewport { canvas, .. } => canvas
-                .iter()
-                .any(|c| matches!(c, Canvas2DCmd::Segment { p1, .. } if p1[0] > 18.0)),
+            DrawCmd::Segments {
+                rect,
+                segments,
+                normalized: true,
+            } => rect.w >= 23.5 && segments.iter().any(|s| s.p1[0] * rect.w > 18.0),
             _ => false,
         });
         assert!(scaled_mark, "expected 24x24 scaled checkmark segment");
@@ -1193,9 +1215,10 @@ mod tests {
             });
 
             ui.txt("GrabMe").w(80.0).h(24.0).cursor(CursorIcon::Grab);
-            ui.slider("CustomSlider", sv, 0.0..=1.0)
+            super::Slider::new("CustomSlider", sv, 0.0..=1.0)
                 .track_h(10.0)
-                .thumb_size(14.0);
+                .thumb_size(14.0)
+                .show(ui);
             ui.accordion("faq", acc, &["Q1", "Q2"], |ui, idx| {
                 ui.txt(&format!("Ans {idx}"));
             });
@@ -1375,6 +1398,7 @@ mod tests {
             .any(|n| n.label.contains("GPU 1.25ms | VBO 16.0 KiB")));
     }
 
+    #[cfg(feature = "markdown")]
     #[test]
     fn phase8_custom_font_syntax_highlighting_line_numbers_copyable_and_markdown() {
         let mut ui = UiContext::new();
@@ -1385,10 +1409,11 @@ mod tests {
             ui.begin_frame(800.0, 900.0, 1.0);
             ui.col(|ui| {
                 ui.txt("Custom").font("Inter");
-                ui.code_block(snippet)
-                    .highlight("rust")
-                    .line_numbers()
-                    .copyable();
+                super::CodeBlock::new(snippet)
+                    .lang("rust")
+                    .line_numbers(true)
+                    .copyable(true)
+                    .show(ui);
                 ui.bullets(&["One", "**Two**"]);
                 ui.markdown(doc);
             });
@@ -1843,19 +1868,23 @@ mod tests {
 
         ui.begin_frame(480.0, 360.0, 1.0);
         ui.col(|ui| {
-            ui.slider("CompactSlider", &mut v_compact, 0.0..=100.0)
+            super::Slider::new("CompactSlider", &mut v_compact, 0.0..=100.0)
                 .compact()
                 .track_h(14.0)
                 .track_bg(track_bg)
-                .fill(accent_compact);
-            ui.slider("FullSlider", &mut v_full, 0.0..=100.0)
+                .fill(accent_compact)
+                .show(ui);
+            super::Slider::new("FullSlider", &mut v_full, 0.0..=100.0)
                 .fill(accent_full)
-                .fg(custom_label);
-            ui.slider("MaxSlider", &mut v_max, 0.0..=100.0)
+                .fg(custom_label)
+                .show(ui);
+            super::Slider::new("MaxSlider", &mut v_max, 0.0..=100.0)
                 .fill(accent_max)
-                .compact();
-            ui.range_slider("RangeSlider", &mut r_low, &mut r_high, 0.0..=100.0)
-                .fill(accent_range);
+                .compact()
+                .show(ui);
+            super::RangeSlider::new("RangeSlider", &mut r_low, &mut r_high, 0.0..=100.0)
+                .fill(accent_range)
+                .show(ui);
         })
         .w(320.0)
         .gap(8.0);
@@ -1900,7 +1929,10 @@ mod tests {
                 )
             })
             .count();
-        assert_eq!(themed_thumbs, 2, "both range slider thumbs should use custom fill border");
+        assert_eq!(
+            themed_thumbs, 2,
+            "both range slider thumbs should use custom fill border"
+        );
 
         // Non-compact slider header label should inherit .fg(custom_label).
         assert!(
@@ -2019,10 +2051,10 @@ mod tests {
     fn hit_slop_enlarges_the_slider_hit_area_without_touching_layout() {
         fn slider_frame(ui: &mut UiContext, slop: f32, v: &mut f32) {
             ui.begin_frame(300.0, 200.0, 1.0);
-            let b = ui.slider("vol", v, 0.0..=1.0).track_h(6.0);
-            if slop > 0.0 {
-                b.hit_slop(slop);
-            }
+            super::Slider::new("vol", v, 0.0..=1.0)
+                .track_h(6.0)
+                .hit_slop(slop)
+                .show(ui);
             ui.end_frame();
         }
 
@@ -2081,6 +2113,770 @@ mod tests {
         );
         ui.on_pointer_move(top.bounds.x + 10.0, top.bounds.y + top.bounds.h - 1.0);
         frame(&mut ui);
-        assert_eq!(ui.hovered_id(), Some(bottom.id), "overlap band hit-tests to the later sibling");
+        assert_eq!(
+            ui.hovered_id(),
+            Some(bottom.id),
+            "overlap band hit-tests to the later sibling"
+        );
+    }
+
+    #[test]
+    fn phase2_cosmic_text_hit_test_soft_wrap_and_input_scrolling() {
+        use crate::gfx::text::GlyphAtlas;
+        use crate::ui::text_edit::TextEditState;
+
+        let mut atlas = GlyphAtlas::new_fallback_only();
+        let mut ui = UiContext::new();
+
+        // 1. Proportional font hit-testing: "iiiiiiWWWWWW" has narrow 'i' vs wide 'W'.
+        let mut prop = TextEditState::with_text("iiiiiiWWWWWW");
+        let run_prop = |ui: &mut UiContext, atlas: &mut GlyphAtlas, st: &mut TextEditState| {
+            ui.begin_frame(400.0, 200.0, 1.0);
+            ui.input("prop_in", st).w(240.0);
+            ui.end_frame_with(atlas);
+        };
+        run_prop(&mut ui, &mut atlas, &mut prop);
+        let bounds = ui
+            .semantics()
+            .iter()
+            .find(|n| n.label == "prop_in")
+            .unwrap()
+            .bounds;
+        // Click 30px inside text: with narrow 'i' glyphs (~3-4px each), cursor must land past index 5!
+        ui.on_pointer_move(bounds.x + 10.0 + 30.0, bounds.y + bounds.h * 0.5);
+        ui.on_pointer_down(PointerButton::Left);
+        ui.on_pointer_up(PointerButton::Left);
+        run_prop(&mut ui, &mut atlas, &mut prop);
+        assert!(
+            prop.cursor() >= 5,
+            "proportional hit-test should pass narrow 'i' glyphs, got cursor {}",
+            prop.cursor()
+        );
+        // Focused input schedules caret blink wake timer without spinning has_active_animations().
+        assert!(!ui.has_active_animations());
+        assert!(ui.next_wake_delay().is_some());
+        assert!(ui.focused_caret_rect().is_some());
+
+        // 2. Single-line horizontal scroll keeps caret inside narrow box when typing long text.
+        let mut long_in = TextEditState::with_text(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz",
+        );
+        let mut ui2 = UiContext::new();
+        let run_narrow = |ui: &mut UiContext, atlas: &mut GlyphAtlas, st: &mut TextEditState| {
+            ui.begin_frame(300.0, 200.0, 1.0);
+            ui.input("narrow_in", st).w(100.0);
+            ui.end_frame_with(atlas);
+        };
+        run_narrow(&mut ui2, &mut atlas, &mut long_in);
+        let nb = ui2
+            .semantics()
+            .iter()
+            .find(|n| n.label == "narrow_in")
+            .unwrap()
+            .bounds;
+        ui2.on_pointer_move(nb.x + 50.0, nb.y + nb.h * 0.5);
+        ui2.on_pointer_down(PointerButton::Left);
+        ui2.on_pointer_up(PointerButton::Left);
+        run_narrow(&mut ui2, &mut atlas, &mut long_in);
+        ui2.on_key_down(Key::End, Modifiers::default());
+        run_narrow(&mut ui2, &mut atlas, &mut long_in);
+        assert!(
+            long_in.scroll_x > 50.0,
+            "single-line input must scroll horizontally for end caret, got scroll_x={}",
+            long_in.scroll_x
+        );
+
+        // 3. Soft-wrapped textarea supports visual Up/Down and vertical scrolling.
+        let mut area = TextEditState::with_text(
+            "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen",
+        );
+        let mut ui3 = UiContext::new();
+        let run_area = |ui: &mut UiContext, atlas: &mut GlyphAtlas, st: &mut TextEditState| {
+            ui.begin_frame(300.0, 200.0, 1.0);
+            ui.textarea("wrap_ta", st).w(140.0).h(60.0);
+            ui.end_frame_with(atlas);
+        };
+        run_area(&mut ui3, &mut atlas, &mut area);
+        let ab = ui3
+            .semantics()
+            .iter()
+            .find(|n| n.label == "wrap_ta")
+            .unwrap()
+            .bounds;
+        ui3.on_pointer_move(ab.x + 20.0, ab.y + 12.0);
+        ui3.on_pointer_down(PointerButton::Left);
+        ui3.on_pointer_up(PointerButton::Left);
+        run_area(&mut ui3, &mut atlas, &mut area);
+        let top_cur = area.cursor();
+        ui3.on_key_down(Key::Down, Modifiers::default());
+        run_area(&mut ui3, &mut atlas, &mut area);
+        assert!(
+            area.cursor() > top_cur,
+            "visual Down on soft-wrapped single paragraph must move cursor forward ({top_cur} -> {})",
+            area.cursor()
+        );
+        ui3.on_key_down(
+            Key::End,
+            Modifiers {
+                ctrl: true,
+                ..Modifiers::default()
+            },
+        );
+        run_area(&mut ui3, &mut atlas, &mut area);
+        assert!(
+            area.scroll_y > 0.0,
+            "multiline textarea must scroll vertically to reveal bottom caret, got scroll_y={}",
+            area.scroll_y
+        );
+    }
+
+    #[test]
+    fn phase3_typed_builders_box_style_numeric_scrub_and_indeterminate() {
+        use crate::ui::context::BoxStyle;
+        use crate::ui::text_edit::TextEditState;
+
+        let mut ui = UiContext::new();
+        let card = BoxStyle::new()
+            .p(14.0)
+            .gap(6.0)
+            .bg(Color::from_hex(0x1E293B))
+            .bd(1.0, Color::from_hex(0x334155))
+            .r(10.0);
+
+        let mut chk = false;
+        let mut sval = 0.25_f32;
+        let mut count = 10_i32;
+        let mut ratio = 0.5_f32;
+        let mut ta = TextEditState::with_text("hello");
+        let mut submitted_hit = false;
+
+        let run = |ui: &mut UiContext,
+                   chk: &mut bool,
+                   sval: &mut f32,
+                   count: &mut i32,
+                   ratio: &mut f32,
+                   ta: &mut TextEditState,
+                   sub: &mut bool| {
+            ui.begin_frame(600.0, 500.0, 1.0);
+            ui.col(|ui| {
+                super::Checkbox::new("Select All", chk)
+                    .indeterminate(true)
+                    .show(ui);
+                super::Slider::new("Gain", sval, 0.0..=1.0)
+                    .step(0.1)
+                    .default_value(0.5)
+                    .show(ui);
+                super::NumberInput::new("Count", count, 0..=100)
+                    .step(5)
+                    .prefix("X")
+                    .suffix("px")
+                    .drag_speed(1.0)
+                    .show(ui);
+                super::SplitPane::horizontal("sp", ratio)
+                    .divider_size(8.0)
+                    .min_a_px(120.0)
+                    .min_b_px(120.0)
+                    .default_ratio(0.5)
+                    .show(
+                        ui,
+                        |ui| {
+                            ui.txt("L");
+                        },
+                        |ui| {
+                            ui.txt("R");
+                        },
+                    )
+                    .w(400.0)
+                    .h(60.0);
+                let resp = super::TextArea::new("chat", ta)
+                    .submit_on_enter(true)
+                    .tab_indent(true)
+                    .show(ui);
+                if resp.submitted() {
+                    *sub = true;
+                }
+            })
+            .apply(&card);
+            ui.end_frame();
+        };
+
+        run(
+            &mut ui,
+            &mut chk,
+            &mut sval,
+            &mut count,
+            &mut ratio,
+            &mut ta,
+            &mut submitted_hit,
+        );
+
+        // Indeterminate checkbox reports "mixed" semantic value.
+        let cb_sem = ui
+            .semantics()
+            .iter()
+            .find(|n| n.label == "Select All")
+            .expect("checkbox semantic");
+        assert_eq!(cb_sem.value.as_deref(), Some("mixed"));
+
+        // BoxStyle background applied to outer col.
+        assert!(ui.draw_list().base_cmds.iter().any(|c| matches!(
+            c,
+            DrawCmd::Rect { bg, .. } if *bg == Color::from_hex(0x1E293B)
+        )));
+
+        // Double-clicking Gain slider resets to default_value (0.5).
+        let slider_r = ui
+            .semantics()
+            .iter()
+            .find(|n| n.role == crate::ui::draw::Role::Slider)
+            .unwrap()
+            .bounds;
+        ui.on_pointer_move(slider_r.x + slider_r.w * 0.2, slider_r.y + slider_r.h * 0.5);
+        ui.on_pointer_down(PointerButton::Left);
+        ui.on_pointer_up(PointerButton::Left);
+        run(
+            &mut ui,
+            &mut chk,
+            &mut sval,
+            &mut count,
+            &mut ratio,
+            &mut ta,
+            &mut submitted_hit,
+        );
+        ui.on_pointer_down(PointerButton::Left);
+        ui.on_pointer_up(PointerButton::Left);
+        run(
+            &mut ui,
+            &mut chk,
+            &mut sval,
+            &mut count,
+            &mut ratio,
+            &mut ta,
+            &mut submitted_hit,
+        );
+        assert!(
+            (sval - 0.5).abs() < 0.01,
+            "double-click should reset slider to 0.5, got {sval}"
+        );
+
+        // Drag-to-scrub on NumberInput prefix "X" increases integer count.
+        let scrub_r = ui
+            .semantics()
+            .iter()
+            .find(|n| n.label == "X")
+            .expect("prefix scrub label")
+            .bounds;
+        ui.on_pointer_move(scrub_r.x + scrub_r.w * 0.5, scrub_r.y + scrub_r.h * 0.5);
+        ui.on_pointer_down(PointerButton::Left);
+        run(
+            &mut ui,
+            &mut chk,
+            &mut sval,
+            &mut count,
+            &mut ratio,
+            &mut ta,
+            &mut submitted_hit,
+        );
+        ui.on_pointer_move(
+            scrub_r.x + scrub_r.w * 0.5 + 15.0,
+            scrub_r.y + scrub_r.h * 0.5,
+        );
+        run(
+            &mut ui,
+            &mut chk,
+            &mut sval,
+            &mut count,
+            &mut ratio,
+            &mut ta,
+            &mut submitted_hit,
+        );
+        ui.on_pointer_up(PointerButton::Left);
+        assert_eq!(
+            count, 25,
+            "drag-scrubbing +15px at speed 1.0 should move 10 -> 25"
+        );
+
+        // Focus TextArea: Tab inserts 4 spaces (tab_indent) and Enter submits on frame 1 (zero lag).
+        let ta_r = ui
+            .semantics()
+            .iter()
+            .find(|n| n.label == "chat")
+            .unwrap()
+            .bounds;
+        ui.on_pointer_move(ta_r.x + 10.0, ta_r.y + 10.0);
+        ui.on_pointer_down(PointerButton::Left);
+        ui.on_pointer_up(PointerButton::Left);
+        run(
+            &mut ui,
+            &mut chk,
+            &mut sval,
+            &mut count,
+            &mut ratio,
+            &mut ta,
+            &mut submitted_hit,
+        );
+        ui.on_key_down(Key::Tab, Modifiers::default());
+        run(
+            &mut ui,
+            &mut chk,
+            &mut sval,
+            &mut count,
+            &mut ratio,
+            &mut ta,
+            &mut submitted_hit,
+        );
+        assert!(
+            ta.text().contains("    "),
+            "tab_indent should insert 4 spaces, got {:?}",
+            ta.text()
+        );
+        ui.on_key_down(Key::Enter, Modifiers::default());
+        run(
+            &mut ui,
+            &mut chk,
+            &mut sval,
+            &mut count,
+            &mut ratio,
+            &mut ta,
+            &mut submitted_hit,
+        );
+        assert!(
+            submitted_hit,
+            "submit_on_enter should trigger submitted() on Enter"
+        );
+    }
+
+    #[test]
+    fn phase4_segments_layout_shrink_scroll_xy_tab_scroll_and_widgets() {
+        use crate::ui::draw::Role;
+        #[cfg(feature = "markdown")]
+        use crate::ui::widgets::CodeBlock;
+        use crate::ui::widgets::{TableColumn, TableState};
+
+        // 1. Spinner scales via normalized DrawCmd::Segments, Row wrapped text wraps, shrink negotiates overflow.
+        let mut ui = UiContext::new();
+        ui.begin_frame(300.0, 200.0, 1.0);
+        ui.col(|ui| {
+            ui.spinner().w(48.0).h(48.0);
+            ui.row(|ui| {
+                ui.txt("Icon").w(40.0);
+                ui.txt("A very long label that should wrap cleanly inside a bounded row container")
+                    .wrap();
+            })
+            .w(200.0)
+            .gap(8.0);
+            ui.row(|ui| {
+                ui.txt("ShrinkA").w(150.0).shrink(1.0);
+                ui.txt("ShrinkB").w(150.0).shrink(1.0);
+            })
+            .w(200.0);
+        });
+        ui.end_frame();
+
+        assert!(ui.draw_list().base_cmds.iter().any(|c| matches!(
+            c,
+            DrawCmd::Segments { rect, normalized: true, .. } if rect.w >= 47.5 && rect.h >= 47.5
+        )));
+        let sa = ui
+            .semantics()
+            .iter()
+            .find(|n| n.label == "ShrinkA")
+            .unwrap()
+            .bounds;
+        let sb = ui
+            .semantics()
+            .iter()
+            .find(|n| n.label == "ShrinkB")
+            .unwrap()
+            .bounds;
+        assert!(
+            (sa.w - 100.0).abs() < 1.5 && (sb.w - 100.0).abs() < 1.5,
+            "shrink should split 200px: {sa:?} {sb:?}"
+        );
+
+        // 2. scroll_xy supports both axes and Tab focus scrolls offscreen focused item into view.
+        let mut ui_sc = UiContext::new();
+        let run_sc = |ui: &mut UiContext| {
+            ui.begin_frame(240.0, 140.0, 1.0);
+            ui.scroll_xy("xy_box", |ui| {
+                for i in 0..10 {
+                    ui.btn(&format!("RowBtn_{i}")).w(400.0).h(30.0);
+                }
+            })
+            .w(200.0)
+            .h(100.0);
+            ui.end_frame();
+        };
+        run_sc(&mut ui_sc);
+        assert!(ui_sc.scroll_max_y("xy_box") > 100.0);
+        assert!(ui_sc.scroll_max_x("xy_box") > 100.0);
+        for _ in 0..8 {
+            ui_sc.on_key_down(Key::Tab, Modifiers::default());
+            run_sc(&mut ui_sc);
+        }
+        assert!(
+            ui_sc.scroll_offset("xy_box") > 10.0,
+            "Tabbing to offscreen RowBtn inside scroll_xy must auto-scroll into view, offset={}",
+            ui_sc.scroll_offset("xy_box")
+        );
+
+        // 3. Dropdown keyboard nav (Down + Enter) and type-ahead, keybind_chord, closable tabs, Rust lifetime highlight, markdown table.
+        let mut ui_w = UiContext::new();
+        let mut sel = 0usize;
+        let opts = ["Alpha", "Beta", "Gamma"];
+        let mut kb_mods = Modifiers::default();
+        let mut kb_key = Key::Char('a');
+        let mut tab_sel = 0usize;
+        let mut closed_tab: Option<usize> = None;
+        let mut tbl_state = TableState::default();
+        let cols = [
+            TableColumn::new("Name", 100.0),
+            TableColumn::new("Val", 100.0),
+        ];
+        let mut tree_open = false;
+
+        let run_w = |ui: &mut UiContext,
+                     sel: &mut usize,
+                     kb_mods: &mut Modifiers,
+                     kb_key: &mut Key,
+                     tab_sel: &mut usize,
+                     closed_tab: &mut Option<usize>,
+                     tbl_state: &mut TableState,
+                     tree_open: &mut bool| {
+            ui.begin_frame(600.0, 600.0, 1.0);
+            ui.col(|ui| {
+                ui.dropdown("dd_kb", sel, &opts);
+                ui.keybind_chord("SaveAs", kb_mods, kb_key);
+                ui.tabs_closable("doc_tabs", tab_sel, &["Tab1", "Tab2"], closed_tab);
+                ui.tree_view("tv", |ui| {
+                    ui.tree_node_selectable("Folder", tree_open, true, true, |ui| {
+                        ui.tree_node("Leaf", &mut false, false, |_| {});
+                    });
+                });
+                ui.table("tbl_multi", &cols, tbl_state, 4, |ui, r, c| {
+                    ui.txt(&format!("R{r}C{c}"));
+                })
+                .h(140.0);
+                #[cfg(feature = "markdown")]
+                {
+                    CodeBlock::new("fn f<'a>(x: &'a str) -> &'static str { \"ok\" }")
+                        .lang("rust")
+                        .show(ui);
+                    let _ = ui.markdown("| ColA | ColB |\n| --- | --- |\n| \\*esc\\* | ~~old~~ |");
+                }
+            });
+            ui.end_frame();
+        };
+
+        run_w(
+            &mut ui_w,
+            &mut sel,
+            &mut kb_mods,
+            &mut kb_key,
+            &mut tab_sel,
+            &mut closed_tab,
+            &mut tbl_state,
+            &mut tree_open,
+        );
+        // Role::TabList and Role::Tab emitted.
+        assert!(ui_w.semantics().iter().any(|n| n.role == Role::TabList));
+        assert!(ui_w.semantics().iter().any(|n| n.role == Role::Tab));
+
+        // Rust lifetime 'a is NOT swallowed into the following string literal.
+        #[cfg(feature = "markdown")]
+        {
+            let rust_rich = ui_w.draw_list().base_cmds.iter().find_map(|c| match c {
+                DrawCmd::RichText { spans, .. } if spans.iter().any(|s| s.text == "'a") => {
+                    Some(spans.clone())
+                }
+                _ => None,
+            });
+            let spans = rust_rich.expect("Rust lifetime 'a should be lexed as its own token");
+            assert!(spans.iter().any(|s| s.text == "'static"));
+            assert!(spans.iter().any(|s| s.text == "\"ok\""));
+        }
+
+        // Open dropdown, press 'g' (type-ahead to Gamma), press Enter to select index 2.
+        let dd_r = ui_w
+            .semantics()
+            .iter()
+            .find(|n| n.label == "Alpha")
+            .unwrap()
+            .bounds;
+        ui_w.on_pointer_move(dd_r.x + 10.0, dd_r.y + 10.0);
+        ui_w.on_pointer_down(PointerButton::Left);
+        ui_w.on_pointer_up(PointerButton::Left);
+        run_w(
+            &mut ui_w,
+            &mut sel,
+            &mut kb_mods,
+            &mut kb_key,
+            &mut tab_sel,
+            &mut closed_tab,
+            &mut tbl_state,
+            &mut tree_open,
+        );
+        ui_w.on_key_down(Key::Char('g'), Modifiers::default());
+        run_w(
+            &mut ui_w,
+            &mut sel,
+            &mut kb_mods,
+            &mut kb_key,
+            &mut tab_sel,
+            &mut closed_tab,
+            &mut tbl_state,
+            &mut tree_open,
+        );
+        ui_w.on_key_down(Key::Enter, Modifiers::default());
+        run_w(
+            &mut ui_w,
+            &mut sel,
+            &mut kb_mods,
+            &mut kb_key,
+            &mut tab_sel,
+            &mut closed_tab,
+            &mut tbl_state,
+            &mut tree_open,
+        );
+        assert_eq!(sel, 2, "dropdown type-ahead 'g' + Enter must select Gamma");
+
+        // Capture chorded keybind Ctrl+Shift+S.
+        let kb_r = ui_w
+            .semantics()
+            .iter()
+            .find(|n| n.label == "A")
+            .unwrap()
+            .bounds;
+        ui_w.on_pointer_move(kb_r.x + 10.0, kb_r.y + 10.0);
+        ui_w.on_pointer_down(PointerButton::Left);
+        ui_w.on_pointer_up(PointerButton::Left);
+        run_w(
+            &mut ui_w,
+            &mut sel,
+            &mut kb_mods,
+            &mut kb_key,
+            &mut tab_sel,
+            &mut closed_tab,
+            &mut tbl_state,
+            &mut tree_open,
+        );
+        ui_w.on_key_down(
+            Key::Char('s'),
+            Modifiers {
+                ctrl: true,
+                shift: true,
+                ..Modifiers::default()
+            },
+        );
+        run_w(
+            &mut ui_w,
+            &mut sel,
+            &mut kb_mods,
+            &mut kb_key,
+            &mut tab_sel,
+            &mut closed_tab,
+            &mut tbl_state,
+            &mut tree_open,
+        );
+        assert!(kb_mods.ctrl && kb_mods.shift && kb_key == Key::Char('s'));
+    }
+
+    #[test]
+    fn phase5_in_ui_dnd_and_menu_bar_with_submenus() {
+        use crate::ui::context::DragPayload;
+
+        // 1. In-UI drag-and-drop: drag_source -> >4px move -> active_drag + drop_target receives payload.
+        let mut ui = UiContext::new();
+        let mut dropped: Option<DragPayload> = None;
+        let run_dnd = |ui: &mut UiContext, out: &mut Option<DragPayload>| {
+            ui.begin_frame(400.0, 240.0, 1.0);
+            ui.row(|ui| {
+                ui.drag_source("card_1", "card", "id_42", "Layer 1", |ui| {
+                    ui.txt("Drag Me").p(10.0);
+                })
+                .w(120.0)
+                .h(40.0);
+                if let Some(p) = ui.drop_target("bin_1", "card", |ui, over| {
+                    ui.txt(if over { "Release!" } else { "Drop Here" })
+                        .w(140.0)
+                        .h(60.0);
+                }) {
+                    *out = Some(p);
+                }
+            })
+            .gap(20.0);
+            ui.end_frame();
+        };
+        run_dnd(&mut ui, &mut dropped);
+        let src_r = ui
+            .semantics()
+            .iter()
+            .find(|n| n.label == "card_1")
+            .expect("drag source rect")
+            .bounds;
+        let dst_r = ui
+            .semantics()
+            .iter()
+            .find(|n| n.label == "bin_1")
+            .expect("drop target rect")
+            .bounds;
+
+        ui.on_pointer_move(src_r.x + 10.0, src_r.y + 10.0);
+        ui.on_pointer_down(PointerButton::Left);
+        run_dnd(&mut ui, &mut dropped);
+        ui.on_pointer_move(dst_r.x + 20.0, dst_r.y + 20.0);
+        assert!(ui.active_drag().is_some(), "moving >4px must start drag");
+        run_dnd(&mut ui, &mut dropped);
+        ui.on_pointer_up(PointerButton::Left);
+        run_dnd(&mut ui, &mut dropped);
+        let payload = dropped.expect("drop_target must receive payload on release");
+        assert_eq!(payload.kind, "card");
+        assert_eq!(payload.data, "id_42");
+        assert!(ui.active_drag().is_none());
+
+        // 2. Desktop menu_bar with hover-switching, submenu, and menu_item click dismissal.
+        let mut ui_m = UiContext::new();
+        let mut new_clicked = false;
+        let mut recent_clicked = false;
+        let run_menu = |ui: &mut UiContext, nc: &mut bool, rc: &mut bool| {
+            ui.begin_frame(500.0, 300.0, 1.0);
+            ui.menu_bar("top_menu", |ui| {
+                ui.menu_bar_item("File", |ui| {
+                    if ui.menu_item("New File", Some("Ctrl+N")) {
+                        *nc = true;
+                    }
+                    ui.submenu("Recent", |ui| {
+                        if ui.menu_item("project.lum", None) {
+                            *rc = true;
+                        }
+                    });
+                });
+                ui.menu_bar_item("Edit", |ui| {
+                    let _ = ui.menu_item("Undo", Some("Ctrl+Z"));
+                });
+            });
+            ui.end_frame();
+        };
+        run_menu(&mut ui_m, &mut new_clicked, &mut recent_clicked);
+        let file_r = ui_m
+            .semantics()
+            .iter()
+            .find(|n| n.label == "File")
+            .unwrap()
+            .bounds;
+        ui_m.on_pointer_move(file_r.x + 10.0, file_r.y + 10.0);
+        ui_m.on_pointer_down(PointerButton::Left);
+        ui_m.on_pointer_up(PointerButton::Left);
+        run_menu(&mut ui_m, &mut new_clicked, &mut recent_clicked);
+        assert!(
+            ui_m.semantics().iter().any(|n| n.label == "New File"),
+            "clicking File must open File menu popup"
+        );
+        // Hover Recent to open submenu, then click project.lum.
+        let recent_r = ui_m
+            .semantics()
+            .iter()
+            .find(|n| n.label == "Recent")
+            .unwrap()
+            .bounds;
+        ui_m.on_pointer_move(recent_r.x + 10.0, recent_r.y + 10.0);
+        run_menu(&mut ui_m, &mut new_clicked, &mut recent_clicked);
+        let proj_r = ui_m
+            .semantics()
+            .iter()
+            .find(|n| n.label == "project.lum")
+            .expect("hovering Recent must open submenu")
+            .bounds;
+        ui_m.on_pointer_move(proj_r.x + 10.0, proj_r.y + 10.0);
+        ui_m.on_pointer_down(PointerButton::Left);
+        ui_m.on_pointer_up(PointerButton::Left);
+        run_menu(&mut ui_m, &mut new_clicked, &mut recent_clicked);
+        assert!(
+            recent_clicked,
+            "clicking submenu item must trigger and dismiss menus"
+        );
+    }
+
+    #[test]
+    fn derived_spring_state_survives_stale_sweep() {
+        let mut ui = UiContext::new();
+        let mut last = 0.0;
+        for i in 0..900 {
+            ui.begin_frame(200.0, 100.0, 1.0);
+            // Seed at 0 like `Drawer` does: a pruned spring would restart from 0.
+            let _ = ui.spring("__no_node_spring__", 0.0, 400.0, 40.0);
+            let v = ui.spring("__no_node_spring__", 1.0, 400.0, 40.0);
+            if i > 600 {
+                assert!(v > 0.9, "spring reset at frame {i}: {v}");
+            }
+            last = v;
+            ui.end_frame();
+            ui.step_physics(1.0 / 60.0);
+        }
+        assert!(last > 0.99);
+    }
+
+    #[test]
+    fn explicit_align_self_stops_container_cross_stretch() {
+        use crate::ui::types::Align;
+        let mut ui = UiContext::new();
+        let mut a = crate::ui::CalendarDate::UNIX_EPOCH;
+        let mut b = crate::ui::CalendarDate::UNIX_EPOCH;
+        ui.begin_frame(600.0, 400.0, 1.0);
+        ui.row(|ui| {
+            ui.col(|_| {}).w(40.0).h(200.0);
+            let _ = crate::ui::DatePicker::new("Stretched", &mut a).show(ui);
+            let _ = crate::ui::DatePicker::new("Hugging", &mut b)
+                .show(ui)
+                .align_self(Align::Center);
+        });
+        ui.end_frame();
+        let h = |label: &str| {
+            ui.semantics()
+                .iter()
+                .find(|n| n.label == label)
+                .map(|n| n.bounds)
+                .expect("trigger")
+        };
+        let (s, c) = (h("Stretched"), h("Hugging"));
+        assert!(
+            (s.h - 200.0).abs() < 0.5,
+            "default containers stretch: {s:?}"
+        );
+        assert!(c.h < 60.0, "align_self opts out of stretching: {c:?}");
+        assert!(
+            (c.y + c.h * 0.5 - (s.y + s.h * 0.5)).abs() < 1.0,
+            "centered: {c:?}"
+        );
+    }
+
+    #[test]
+    fn centered_button_text_is_not_centered_twice() {
+        use crate::ui::types::TextAlign;
+        let mut ui = UiContext::new();
+        ui.begin_frame(600.0, 200.0, 1.0);
+        let _ = ui.btn("Today").w(240.0).align(TextAlign::Center);
+        ui.end_frame();
+        let node = ui
+            .semantics()
+            .iter()
+            .find(|n| n.label == "Today")
+            .map(|n| n.bounds)
+            .expect("button");
+        let text = ui
+            .draw_list()
+            .base_cmds
+            .iter()
+            .find_map(|c| match c {
+                DrawCmd::Text { rect, text, .. } if text == "Today" => Some(*rect),
+                _ => None,
+            })
+            .expect("text cmd");
+        let node_mid = node.x + node.w * 0.5;
+        let text_mid = text.x + text.w * 0.5;
+        assert!(
+            (node_mid - text_mid).abs() < 1.0,
+            "node={node:?} text={text:?}"
+        );
     }
 }

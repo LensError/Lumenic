@@ -659,7 +659,7 @@ where
                 .gpu_time_ms
                 .map_or_else(|| String::from("null"), |v| format!("{v:.3}"));
             Ok(format!(
-                "{{\"frame_time_ms\":{:.3},\"layout_time_ms\":{:.3},\"render_time_ms\":{:.3},\"gpu_time_ms\":{},\"gpu_buffer_bytes\":{},\"draw_calls\":{},\"sdf_instances\":{},\"node_count\":{},\"arena_used_bytes\":{},\"arena_capacity_bytes\":{},\"arena_high_water_bytes\":{},\"glyph_atlas_size\":[{},{}],\"glyph_atlas_occupancy\":{:.4}}}",
+                "{{\"frame_time_ms\":{:.3},\"layout_time_ms\":{:.3},\"render_time_ms\":{:.3},\"gpu_time_ms\":{},\"gpu_buffer_bytes\":{},\"draw_calls\":{},\"sdf_instances\":{},\"node_count\":{},\"pool_used_bytes\":{},\"pool_capacity_bytes\":{},\"pool_high_water_bytes\":{},\"glyph_atlas_size\":[{},{}],\"glyph_atlas_occupancy\":{:.4}}}",
                 s.frame_time_ms,
                 s.layout_time_ms,
                 s.render_time_ms,
@@ -668,9 +668,9 @@ where
                 s.draw_calls,
                 s.sdf_instances,
                 s.node_count,
-                s.arena_used_bytes,
-                s.arena_capacity_bytes,
-                s.arena_high_water_bytes,
+                s.pool_used_bytes,
+                s.pool_capacity_bytes,
+                s.pool_high_water_bytes,
                 s.glyph_atlas_size[0],
                 s.glyph_atlas_size[1],
                 s.glyph_atlas_occupancy
@@ -704,7 +704,7 @@ where
     match method {
         "initialize" => rpc_ok(
             &id_raw,
-            "{\"protocolVersion\":\"2024-11-05\",\"serverInfo\":{\"name\":\"lumenic\",\"version\":\"0.1.0\"},\"capabilities\":{\"tools\":{}}}",
+            "{\"protocolVersion\":\"2024-11-05\",\"serverInfo\":{\"name\":\"lumenic\",\"version\":\"0.2.0\"},\"capabilities\":{\"tools\":{}}}",
         ),
         "tools/list" => rpc_ok(
             &id_raw,

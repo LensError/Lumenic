@@ -483,347 +483,49 @@ fn render_default_dropdown_item(
 impl UiContext {
     /// Stateless themed toggle switch with spring-animated thumb.
     ///
-    /// Returns a `StyleBuilder` (with `.changed()`, `.switch_size(w, h)`, `.track_bg(color)`,
-    /// `.thumb_bg(color)`, `.track_bd(w, color)`, `.sz(pt)`, `.fg(color)`, `.enabled(bool)`).
+    /// For custom dimensions or track/thumb colors, configure via [`Toggle::new`].
     pub fn toggle(&mut self, label: &str, on: &mut bool) -> StyleBuilder<'_> {
-        let id = self.ids.id(label);
-        let _ = self.ids.register_interactive(id);
-        let disabled_prev = self.prev_disabled_ids.contains(&id);
-        let toggled =
-            !disabled_prev && (self.clicked_id == Some(id) || self.activated_id == Some(id));
-        if toggled {
-            *on = !*on;
-        }
-        let focused = !disabled_prev && self.focused_id == Some(id);
-        let hovered = !disabled_prev && self.hovered_id == Some(id);
-
-        let target = if *on { 1.0 } else { 0.0 };
-        self.ids.push_u64(id.0);
-        let thumb_t = self.spring("toggle_thumb", target, 360.0, 28.0);
-        self.ids.pop_id();
-
-        let track_bg = if *on {
-            self.theme.primary
-        } else {
-            self.theme.surface_alt
-        };
-        let thumb_col = if *on {
-            self.theme.on_primary
-        } else {
-            self.theme.text
-        };
-        let border_col = self.theme.border;
-        let focus_col = self.theme.focus_ring;
-        let muted_col = self.theme.text_muted;
-        let text_col = self.theme.text;
-        let track_bd_w = if focused { 2.0 } else { 1.0 };
-        let track_bd_col = if focused {
-            focus_col
-        } else if hovered {
-            muted_col
-        } else {
-            border_col
-        };
-
-        let mut builder = self.container_with_id(AxisKind::Row, label, id, |ui| {
-            ui.row(|ui| {
-                ui.txt("").w(3.0 + thumb_t * 16.0).h(18.0);
-                ui.txt("").w(18.0).h(18.0).bg(thumb_col).circle();
-            })
-            .w(42.0)
-            .h(24.0)
-            .py(3.0)
-            .bg(track_bg)
-            .bd(track_bd_w, track_bd_col)
-            .r(12.0);
-
-            if !label.is_empty() {
-                ui.txt(label).fg(text_col);
-            }
-        });
-        let node = &mut builder.ui.nodes[builder.node_idx];
-        node.role = Role::Toggle;
-        node.semantic_value = Some(String::from(if *on { "true" } else { "false" }));
-        node.focusable = true;
-        node.hit_testable = true;
-        node.style.gap = 8.0;
-        node.style.pad_l = 4.0;
-        node.style.pad_r = 4.0;
-        node.style.pad_t = 2.0;
-        node.style.pad_b = 2.0;
-        node.style.radius = 8.0;
-        builder.changed = toggled;
-        builder
+        Toggle::new(label, on).show(self)
     }
 
-    /// Stateless checkbox with vector checkmark and customizable box/label styling.
+    /// Stateless checkbox with vector checkmark.
     ///
-    /// Returns a `StyleBuilder` (with `.changed()`, `.box_size(size)`, `.track_bg(color)`,
-    /// `.thumb_bg(color)`, `.track_bd(w, color)`, `.sz(pt)`, `.fg(color)`, `.enabled(bool)`).
+    /// For indeterminate state, custom box size, or colors, configure via [`Checkbox::new`].
     pub fn checkbox(&mut self, label: &str, checked: &mut bool) -> StyleBuilder<'_> {
-        let id = self.ids.id(label);
-        let _ = self.ids.register_interactive(id);
-        let disabled_prev = self.prev_disabled_ids.contains(&id);
-        let toggled =
-            !disabled_prev && (self.clicked_id == Some(id) || self.activated_id == Some(id));
-        if toggled {
-            *checked = !*checked;
-        }
-        let focused = !disabled_prev && self.focused_id == Some(id);
-        let hovered = !disabled_prev && self.hovered_id == Some(id);
-
-        let box_bg = if *checked {
-            self.theme.primary
-        } else {
-            self.theme.surface_alt
-        };
-        let check_col = self.theme.on_primary;
-        let border_col = self.theme.border;
-        let focus_col = self.theme.focus_ring;
-        let muted_col = self.theme.text_muted;
-        let text_col = self.theme.text;
-        let bd_w = if focused { 2.0 } else { 1.0 };
-        let bd_col = if focused {
-            focus_col
-        } else if hovered {
-            muted_col
-        } else if *checked {
-            self.theme.primary
-        } else {
-            border_col
-        };
-        let is_checked = *checked;
-
-        let mut builder = self.container_with_id(AxisKind::Row, label, id, |ui| {
-            let mark_cmds = if is_checked {
-                checkbox_mark_cmds(18.0, 18.0, check_col)
-            } else {
-                Vec::new()
-            };
-            ui.alloc_node(
-                LayoutNode {
-                    id: ui.ids.id("__checkbox_box__"),
-                    role: Role::Container,
-                    kind: AxisKind::Leaf,
-                    style: Style {
-                        width: Some(18.0),
-                        height: Some(18.0),
-                        bg: Some(box_bg),
-                        border_width: bd_w,
-                        border_color: bd_col,
-                        radius: 4.0,
-                        ..Style::default()
-                    },
-                    label: String::from("CheckboxBox"),
-                    semantic_value: None,
-                    text: None,
-                    rich_spans: None,
-                    rich_links: Vec::new(),
-                    sparkline_samples: None,
-                    image_tex: None,
-                    viewport_data: is_checked.then_some((
-                        mark_cmds,
-                        SceneSnapshot {
-                            camera: Camera3D::default(),
-                            draws: Vec::new(),
-                            msaa_samples: 4,
-                        },
-                    )),
-                    is_scroll: false,
-                    scroll_offset_y: 0.0,
-                    focusable: false,
-                    hit_testable: false,
-                    enabled: true,
-                    is_overlay: false,
-                    children: Vec::new(),
-                    intrinsic_w: 18.0,
-                    intrinsic_h: 18.0,
-                    content_w: 18.0,
-                    content_h: 18.0,
-                    rect: Rect::ZERO,
-                },
-                true,
-            );
-
-            if !label.is_empty() {
-                ui.txt(label).fg(text_col);
-            }
-        });
-        let node = &mut builder.ui.nodes[builder.node_idx];
-        node.role = Role::Toggle;
-        node.semantic_value = Some(String::from(if *checked { "true" } else { "false" }));
-        node.focusable = true;
-        node.hit_testable = true;
-        node.style.gap = 8.0;
-        node.style.pad_l = 4.0;
-        node.style.pad_r = 4.0;
-        node.style.pad_t = 2.0;
-        node.style.pad_b = 2.0;
-        node.style.radius = 6.0;
-        builder.changed = toggled;
-        builder
+        Checkbox::new(label, checked).show(self)
     }
 
-    /// Stateless horizontal slider over `range`. Returns a customizable `StyleBuilder` (with `.changed()`).
+    /// Stateless horizontal slider over `range`.
     ///
-    /// # Applicable Modifiers
-    /// - `.track_bg(color)`, `.track_bd(w, color)`, `.track_h(h)`, `.thumb_size(s)`
-    /// - `.fill(color)` / `.fg(color)` (active fill / label color)
-    /// - `.borderless()`, `.no_bg()`, `.compact()` (strip outer card wrapper chrome)
-    /// - `.w(w)`, `.grow(weight)`, `.enabled(bool)`, `.focus_ring(w, color)`, `.no_focus_ring()`
+    /// For step snapping, vertical orientation, compact mode, double-click reset, or custom track/fill
+    /// colors, configure via [`Slider::new`].
     pub fn slider(
         &mut self,
         label: &str,
         value: &mut f32,
         range: RangeInclusive<f32>,
     ) -> StyleBuilder<'_> {
-        let start = *range.start();
-        let end = *range.end();
-        let span = (end - start).max(1e-6);
-
-        let id = self.ids.id(label);
-        let _ = self.ids.register_interactive(id);
-        let disabled_prev = self.prev_disabled_ids.contains(&id);
-
-        let mut changed = false;
-        if !disabled_prev && (self.pressed_id == Some(id) || self.clicked_id == Some(id)) {
-            if let (Some([px, _]), Some(prev)) =
-                (self.pointer_pos, self.prev_rects.get(&id).copied())
-            {
-                let t = ((px - prev.x) / prev.w.max(1.0)).clamp(0.0, 1.0);
-                let next = start + t * span;
-                if (next - *value).abs() > f32::EPSILON {
-                    *value = next;
-                    changed = true;
-                }
-            }
-        } else if !disabled_prev && self.focused_id == Some(id) {
-            let step = span * 0.02;
-            match self.last_key_pressed {
-                Some(Key::Right) => {
-                    *value = (*value + step).min(end);
-                    changed = true;
-                }
-                Some(Key::Left) => {
-                    *value = (*value - step).max(start);
-                    changed = true;
-                }
-                _ => {}
-            }
-        }
-
-        *value = value.clamp(start.min(end), start.max(end));
-        let norm = ((*value - start) / span).clamp(0.0, 1.0);
-
-        let surface = self.theme.surface;
-        let radius = self.theme.radius;
-        let primary = self.theme.primary;
-        let surface_alt = self.theme.surface_alt;
-        let border_col = self.theme.border;
-        let text_col = self.theme.text;
-        let muted = self.theme.text_muted;
-        let readout = format!("{value:.2}");
-
-        let mut builder = self
-            .col(|ui| {
-                ui.row(|ui| {
-                    ui.txt(label).fg(text_col).grow(1.0);
-                    ui.txt(&readout).fg(muted).sz(12.0);
-                })
-                .gap(8.0);
-
-                let focused = ui.focused_id == Some(id);
-                let focus_col = ui.theme.focus_ring;
-                let track = ui.container_with_id(AxisKind::Row, label, id, |ui| {
-                    if norm >= 0.995 {
-                        ui.txt("").grow(1.0).h(8.0).bg(primary).r(4.0);
-                    } else {
-                        let fill_g = norm.max(0.02);
-                        ui.txt("").grow(fill_g).h(8.0).bg(primary).r(4.0);
-                        ui.txt("").grow((1.0 - fill_g).max(0.001)).h(8.0);
-                    }
-                });
-                let node = &mut track.ui.nodes[track.node_idx];
-                node.role = Role::Slider;
-                node.semantic_value = Some(readout);
-                node.focusable = true;
-                node.hit_testable = true;
-                node.style.height = Some(16.0);
-                node.style.pad_l = 4.0;
-                node.style.pad_r = 4.0;
-                node.style.pad_t = 4.0;
-                node.style.pad_b = 4.0;
-                node.style.bg = Some(surface_alt);
-                node.style.border_width = if focused { 2.0 } else { 1.0 };
-                node.style.border_color = if focused { focus_col } else { border_col };
-                node.style.radius = 8.0;
-            })
-            .p(12.0)
-            .gap(8.0)
-            .bg(surface)
-            .bd(1.0, border_col)
-            .r(radius);
-
-        builder.changed = changed;
-        builder
+        Slider::new(label, value, range).show(self)
     }
 
     /// Interactive keybind capture button. Returns a customizable `StyleBuilder` (with `.changed()`).
+    ///
+    /// For custom button dimensions, colors, or card [`crate::ui::context::BoxStyle`], configure via [`super::builders::Keybind::new`].
     pub fn keybind(&mut self, label: &str, key: &mut Key) -> StyleBuilder<'_> {
-        let id = self.ids.id(label);
-        let disabled_prev = self.prev_disabled_ids.contains(&id);
-        let mut changed = false;
-        if let Some((cap_id, new_key)) = self.captured_key {
-            if cap_id == id && !disabled_prev {
-                *key = new_key;
-                self.captured_key = None;
-                changed = true;
-            }
-        }
+        super::builders::Keybind::new(label, key).show(self)
+    }
 
-        let capturing = !disabled_prev && self.capturing_keybind_id == Some(id);
-        let key_text = if capturing {
-            String::from("Press key...")
-        } else {
-            format_key_name(*key)
-        };
-
-        let surface = self.theme.surface;
-        let border = self.theme.border;
-        let radius = self.theme.radius;
-        let surface_alt = self.theme.surface_alt;
-        let primary = self.theme.primary;
-        let on_primary = self.theme.on_primary;
-        let text_col = self.theme.text;
-        let mut entered_capture = false;
-
-        let mut builder = self
-            .row(|ui| {
-                ui.txt(label).fg(text_col).grow(1.0);
-                let resp = ui
-                    .btn(&key_text)
-                    .w(if capturing { 92.0 } else { 64.0 })
-                    .h(30.0)
-                    .px(0.0)
-                    .py(0.0)
-                    .bg(if capturing { primary } else { surface_alt })
-                    .fg(if capturing { on_primary } else { text_col })
-                    .r(6.0);
-                if !disabled_prev && resp.clicked() {
-                    entered_capture = true;
-                }
-            })
-            .p(12.0)
-            .gap(10.0)
-            .bg(surface)
-            .bd(1.0, border)
-            .r(radius);
-
-        if entered_capture {
-            builder.ui.capturing_keybind_id = Some(id);
-        }
-        builder.changed = changed;
-        builder
+    /// Interactive chorded shortcut capture button (`Ctrl`/`Shift`/`Alt`/`Super` + `Key`).
+    /// Returns a customizable `StyleBuilder` (with `.changed()`).
+    ///
+    /// For custom button dimensions, colors, or card [`crate::ui::context::BoxStyle`], configure via [`super::builders::KeybindChord::new`].
+    pub fn keybind_chord(
+        &mut self,
+        label: &str,
+        mods: &mut Modifiers,
+        key: &mut Key,
+    ) -> StyleBuilder<'_> {
+        super::builders::KeybindChord::new(label, mods, key).show(self)
     }
 
     /// Dropdown selector rendering its popup menu in the deferred global `overlay` pass.
@@ -900,7 +602,11 @@ impl UiContext {
             .r(radius);
         let trig_id = trig_resp.id();
         let trigger_btn_id = trig_id;
-        let trigger_clicked = !disabled_prev && trig_resp.clicked();
+        let trig_clicked_raw = trig_resp.clicked();
+        let open_commit_key = self.open_dropdown_id == Some(id)
+            && self.activated_id == Some(trigger_btn_id)
+            && self.clicked_id != Some(trigger_btn_id);
+        let trigger_clicked = !disabled_prev && !open_commit_key && trig_clicked_raw;
         let trig_node_idx = self
             .nodes
             .iter()
@@ -913,92 +619,181 @@ impl UiContext {
             self.open_dropdown_id = if self.open_dropdown_id == Some(id) {
                 None
             } else {
+                self.combobox_highlight
+                    .insert(id, (*selected).min(options.len().saturating_sub(1)));
                 Some(id)
             };
         }
 
         if self.open_dropdown_id == Some(id) {
-            if self.dismiss_requested || disabled_prev {
+            self.ids.push_u64(id.0);
+            let popup_id = self.ids.id("__dropdown_popup__");
+            self.ids.pop_id();
+            if self.overlay_should_dismiss(popup_id) || disabled_prev {
                 self.open_dropdown_id = None;
             } else {
-                let trig_rect = self
-                    .prev_rects
-                    .get(&trigger_btn_id)
-                    .copied()
-                    .unwrap_or(Rect::new(0.0, 0.0, 160.0, 32.0));
-                let theme = self.theme;
-                let item_bg = style.item_bg.unwrap_or(theme.surface_alt);
-                let sel_bg = style.selected_bg.unwrap_or(theme.primary);
-                let item_fg = style.item_fg.unwrap_or(theme.text);
-                let sel_fg = style.selected_fg.unwrap_or(theme.on_primary);
-                let pad = style.padding.unwrap_or(6.0);
-                let gap = style.gap.unwrap_or(4.0);
-
-                let min_w = style.min_width.unwrap_or(160.0);
-                let raw_w = style.width.unwrap_or_else(|| trig_rect.w.max(min_w));
-                let menu_w = raw_w.min((self.viewport_w - 16.0).max(80.0));
-                let row_h = style.item_height.unwrap_or(30.0) + gap;
-                let content_h = (options.len() as f32) * row_h;
-                let capped_content_h = style.max_height.map_or(content_h, |mh| content_h.min(mh));
-                let est_menu_h = capped_content_h + pad * 2.0 + 4.0;
-                let menu_x = trig_rect
-                    .x
-                    .min((self.viewport_w - menu_w - 8.0).max(0.0))
-                    .max(0.0);
-                let menu_y = if trig_rect.y + trig_rect.h + 4.0 + est_menu_h > self.viewport_h
-                    && trig_rect.y > est_menu_h + 8.0
-                {
-                    (trig_rect.y - est_menu_h - 4.0).max(0.0)
-                } else {
-                    trig_rect.y + trig_rect.h + 4.0
-                };
-
-                let mut next_selected: Option<usize> = None;
-                let use_left_justify =
-                    style.selected_indicator.is_some() || style.item_align.is_some();
-                let mut render_items = |ui: &mut UiContext| {
-                    for (i, &opt) in options.iter().enumerate() {
-                        ui.ids.push_u64(i as u64);
-                        let is_sel = i == *selected;
-                        let bg = if is_sel { sel_bg } else { item_bg };
-                        let hover_bg = if is_sel {
-                            style.selected_hover_bg
-                        } else {
-                            style.item_hover_bg
-                        };
-                        let fg = if is_sel { sel_fg } else { item_fg };
-                        let mut btn = ui.btn_with(opt, |ui| {
-                            item_fn(ui, i, opt, is_sel);
-                        });
-                        if use_left_justify {
-                            btn = btn.justify_start();
-                        }
-                        if apply_popup_item_style(btn, style, bg, hover_bg, fg, is_sel) {
-                            next_selected = Some(i);
-                        }
-                        ui.ids.pop_id();
+                let mut kb_selected: Option<usize> = None;
+                if !options.is_empty() && !trigger_clicked {
+                    let hl = self
+                        .combobox_highlight
+                        .entry(id)
+                        .or_insert_with(|| (*selected).min(options.len().saturating_sub(1)));
+                    if *hl >= options.len() {
+                        *hl = 0;
                     }
-                };
-
-                let ov = self.overlay(|ui| {
-                    ui.ids.push_u64(id.0);
-                    if let Some(mh) = style.max_height {
-                        ui.scroll("__dropdown_list__", |ui| {
-                            render_items(ui);
-                        })
-                        .max_h(mh)
-                        .gap(gap);
-                    } else {
-                        render_items(ui);
+                    match self.last_key_pressed {
+                        Some(Key::Down) => {
+                            *hl = (*hl + 1) % options.len();
+                        }
+                        Some(Key::Up) => {
+                            *hl = if *hl == 0 { options.len() - 1 } else { *hl - 1 };
+                        }
+                        Some(Key::Home) => *hl = 0,
+                        Some(Key::End) => *hl = options.len() - 1,
+                        Some(Key::Enter | Key::Space) => {
+                            kb_selected = Some(*hl);
+                        }
+                        Some(Key::Char(ch)) if !ch.is_control() => {
+                            let target = ch.to_ascii_lowercase();
+                            let start = (*hl + 1) % options.len();
+                            for offset in 0..options.len() {
+                                let cand = (start + offset) % options.len();
+                                if options[cand]
+                                    .chars()
+                                    .next()
+                                    .is_some_and(|c| c.to_ascii_lowercase() == target)
+                                {
+                                    *hl = cand;
+                                    break;
+                                }
+                            }
+                        }
+                        _ => {}
                     }
-                    ui.ids.pop_id();
-                });
-                apply_popup_container_style(ov, style, &theme, menu_x, menu_y, menu_w);
-
-                if let Some(idx) = next_selected {
-                    *selected = idx;
+                }
+                if let Some(idx) = kb_selected {
+                    if *selected != idx {
+                        *selected = idx;
+                        changed = true;
+                    }
                     self.open_dropdown_id = None;
-                    changed = true;
+                } else {
+                    let hl_idx = self.combobox_highlight.get(&id).copied();
+
+                    let trig_rect = self
+                        .prev_rects
+                        .get(&trigger_btn_id)
+                        .copied()
+                        .unwrap_or(Rect::new(0.0, 0.0, 160.0, 32.0));
+                    let theme = self.theme;
+                    let item_bg = style.item_bg.unwrap_or(theme.surface_alt);
+                    let sel_bg = style.selected_bg.unwrap_or(theme.primary);
+                    let hl_bg = style
+                        .highlight_bg
+                        .or(style.item_hover_bg)
+                        .unwrap_or(theme.border);
+                    let item_fg = style.item_fg.unwrap_or(theme.text);
+                    let sel_fg = style.selected_fg.unwrap_or(theme.on_primary);
+                    let pad = style.padding.unwrap_or(6.0);
+                    let gap = style.gap.unwrap_or(4.0);
+
+                    let min_w = style.min_width.unwrap_or(160.0);
+                    let raw_w = style.width.unwrap_or_else(|| trig_rect.w.max(min_w));
+                    let menu_w = raw_w.min((self.viewport_w - 16.0).max(80.0));
+                    let row_h = style.item_height.unwrap_or(30.0) + gap;
+                    let content_h = (options.len() as f32) * row_h;
+                    let capped_content_h =
+                        style.max_height.map_or(content_h, |mh| content_h.min(mh));
+                    let est_menu_h = self
+                        .prev_rects
+                        .get(&popup_id)
+                        .map_or(capped_content_h + pad * 2.0 + 4.0, |r| r.h);
+                    let menu_x = trig_rect
+                        .x
+                        .min((self.viewport_w - menu_w - 8.0).max(0.0))
+                        .max(0.0);
+                    let menu_y = if trig_rect.y + trig_rect.h + 4.0 + est_menu_h > self.viewport_h
+                        && trig_rect.y > est_menu_h + 8.0
+                    {
+                        (trig_rect.y - est_menu_h - 4.0).max(0.0)
+                    } else {
+                        trig_rect.y + trig_rect.h + 4.0
+                    };
+
+                    let mut next_selected: Option<usize> = None;
+                    let use_left_justify =
+                        style.selected_indicator.is_some() || style.item_align.is_some();
+                    let mut render_items = |ui: &mut UiContext| {
+                        for (i, &opt) in options.iter().enumerate() {
+                            ui.ids.push_u64(i as u64);
+                            let is_sel = i == *selected;
+                            let is_hl = hl_idx == Some(i) && !is_sel;
+                            let bg = if is_sel {
+                                sel_bg
+                            } else if is_hl {
+                                hl_bg
+                            } else {
+                                item_bg
+                            };
+                            let hover_bg = if is_sel {
+                                style.selected_hover_bg
+                            } else {
+                                style.item_hover_bg
+                            };
+                            let fg = if is_sel { sel_fg } else { item_fg };
+                            let mut btn = ui.btn_with(opt, |ui| {
+                                item_fn(ui, i, opt, is_sel);
+                            });
+                            if use_left_justify {
+                                btn = btn.justify_start();
+                            }
+                            if apply_popup_item_style(btn, style, bg, hover_bg, fg, is_sel) {
+                                next_selected = Some(i);
+                            }
+                            ui.ids.pop_id();
+                        }
+                    };
+
+                    let ov = self.build_container_overlay_with_id(
+                        "__dropdown_popup__",
+                        popup_id,
+                        |ui| {
+                            ui.ids.push_u64(id.0);
+                            if let Some(mh) = style.max_height {
+                                ui.scroll("__dropdown_list__", |ui| {
+                                    render_items(ui);
+                                })
+                                .max_h(mh)
+                                .gap(gap);
+                            } else {
+                                render_items(ui);
+                            }
+                            ui.ids.pop_id();
+                        },
+                    );
+                    ov.ui.nodes[ov.node_idx].role = Role::Menu;
+                    ov.ui.nodes[ov.node_idx].hit_testable = true;
+                    apply_popup_container_style(ov, style, &theme, menu_x, menu_y, menu_w);
+
+                    if let Some(idx) = next_selected {
+                        *selected = idx;
+                        self.open_dropdown_id = None;
+                        changed = true;
+                    } else {
+                        self.register_overlay(OverlayEntry {
+                            id: popup_id,
+                            kind: OverlayKind::Popup,
+                            bounds: self
+                                .prev_rects
+                                .get(&popup_id)
+                                .copied()
+                                .unwrap_or(Rect::ZERO),
+                            trigger_rect: trig_rect,
+                            trap_focus: false,
+                            dismiss_on_outside_click: true,
+                            dismiss_on_escape: true,
+                        });
+                    }
                 }
             }
         }
@@ -1012,137 +807,19 @@ impl UiContext {
 
     /// Stateless single radio button option. Returns `StyleBuilder` with `.changed()` when clicked/activated.
     pub fn radio(&mut self, label: &str, selected: bool) -> StyleBuilder<'_> {
-        let id = self.ids.id(label);
-        let _ = self.ids.register_interactive(id);
-        let disabled_prev = self.prev_disabled_ids.contains(&id);
-        let clicked =
-            !disabled_prev && (self.clicked_id == Some(id) || self.activated_id == Some(id));
-        let focused = !disabled_prev && self.focused_id == Some(id);
-        let hovered = !disabled_prev && self.hovered_id == Some(id);
-
-        let primary = self.theme.primary;
-        let border = self.theme.border;
-        let focus_col = self.theme.focus_ring;
-        let muted = self.theme.text_muted;
-        let surface_alt = self.theme.surface_alt;
-        let text_col = self.theme.text;
-
-        let ring_bd_w = if focused || selected { 2.0 } else { 1.0 };
-        let ring_bd_col = if focused {
-            focus_col
-        } else if selected {
-            primary
-        } else if hovered {
-            muted
-        } else {
-            border
-        };
-
-        let mut builder = self.container_with_id(AxisKind::Row, label, id, |ui| {
-            ui.zstack(|ui| {
-                ui.txt("")
-                    .w(18.0)
-                    .h(18.0)
-                    .bg(surface_alt)
-                    .bd(ring_bd_w, ring_bd_col)
-                    .circle();
-                if selected {
-                    ui.txt("").w(10.0).h(10.0).bg(primary).circle();
-                }
-            })
-            .w(18.0)
-            .h(18.0)
-            .center();
-
-            if !label.is_empty() {
-                ui.txt(label).fg(text_col);
-            }
-        });
-        let node = &mut builder.ui.nodes[builder.node_idx];
-        node.role = Role::Toggle;
-        node.semantic_value = Some(String::from(if selected { "true" } else { "false" }));
-        node.focusable = true;
-        node.hit_testable = true;
-        node.style.gap = 8.0;
-        node.style.pad_l = 4.0;
-        node.style.pad_r = 4.0;
-        node.style.pad_t = 2.0;
-        node.style.pad_b = 2.0;
-        node.style.radius = 6.0;
-        builder.changed = clicked;
-        builder
+        Radio::new(label, selected).show(self)
     }
 
     /// Vertical radio button group with Up/Down keyboard navigation. Returns `StyleBuilder` with `.changed()`.
+    ///
+    /// For horizontal layout, custom gap, or ring/dot styling, configure via [`super::builders::RadioGroup::new`].
     pub fn radio_group(
         &mut self,
         id_label: &str,
         selected: &mut usize,
         options: &[&str],
     ) -> StyleBuilder<'_> {
-        let group_id = self.ids.id(id_label);
-        let disabled_prev = self.prev_disabled_ids.contains(&group_id);
-        let mut changed = false;
-
-        self.ids.push_u64(group_id.0);
-        let mut opt_ids = Vec::with_capacity(options.len());
-        for (i, &opt) in options.iter().enumerate() {
-            self.ids.push_u64(i as u64);
-            opt_ids.push(self.ids.id(opt));
-            self.ids.pop_id();
-        }
-        self.ids.pop_id();
-
-        if !disabled_prev && !options.is_empty() {
-            if *selected >= options.len() {
-                *selected = options.len() - 1;
-            }
-            if self.focused_id.is_some_and(|fid| opt_ids.contains(&fid)) {
-                match self.last_key_pressed {
-                    Some(Key::Down) => {
-                        let next = (*selected + 1) % options.len();
-                        if next != *selected {
-                            *selected = next;
-                            self.focused_id = Some(opt_ids[next]);
-                            changed = true;
-                        }
-                    }
-                    Some(Key::Up) => {
-                        let next = if *selected == 0 {
-                            options.len() - 1
-                        } else {
-                            *selected - 1
-                        };
-                        if next != *selected {
-                            *selected = next;
-                            self.focused_id = Some(opt_ids[next]);
-                            changed = true;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-
-        let mut picked = None;
-        let mut builder = self.container_with_id(AxisKind::Col, id_label, group_id, |ui| {
-            for (i, &opt) in options.iter().enumerate() {
-                ui.ids.push_u64(i as u64);
-                if ui.radio(opt, i == *selected).changed() && !disabled_prev {
-                    picked = Some(i);
-                }
-                ui.ids.pop_id();
-            }
-        });
-        if let Some(idx) = picked {
-            if idx != *selected {
-                *selected = idx;
-                changed = true;
-            }
-        }
-        builder = builder.gap(4.0);
-        builder.changed = changed;
-        builder
+        super::builders::RadioGroup::new(id_label, selected, options).show(self)
     }
 
     /// Searchable combobox dropdown filtering `options` live by `query`. Returns `StyleBuilder` with `.changed()`.
@@ -1223,14 +900,22 @@ impl UiContext {
         let mut input_changed = false;
         let mut toggle_clicked = false;
         let combo_builder = self.container_with_id(AxisKind::Row, id_label, id, |ui| {
-            let (input_idx, chg) = ui.text_input_node("__combobox_input__", query, false, false);
-            ui.nodes[input_idx].style.placeholder = Some(placeholder_txt);
+            let (input_idx, chg, _) = ui.text_input_node(
+                "__combobox_input__",
+                query,
+                false,
+                false,
+                true,
+                false,
+                !disabled_prev,
+            );
+            ui.extra_mut(input_idx).placeholder = Some(placeholder_txt);
             ui.nodes[input_idx].style.grow = 1.0;
             if let Some(sz) = style.font_size {
                 ui.nodes[input_idx].style.font_size = Some(sz);
             }
             if let Some(ref fam) = style.font_family {
-                ui.nodes[input_idx].style.font_family = Some(fam.clone());
+                ui.extra_mut(input_idx).font_family = Some(fam.clone());
             }
             input_changed = chg;
             if ui
@@ -1252,12 +937,18 @@ impl UiContext {
         let combo_node_idx = combo_builder.node_idx;
         combo_builder.gap(4.0).w(220.0);
 
+        self.ids.push_u64(id.0);
+        let popup_id = self.ids.id("__combobox_popup__");
+        self.ids.pop_id();
+
         if input_changed {
             self.open_combobox_id = Some(id);
             self.combobox_highlight.insert(id, 0);
         }
         if !disabled_prev
-            && (self.just_pressed_id == Some(input_id) || self.focused_id == Some(input_id))
+            && (self.just_pressed_id == Some(input_id)
+                || (self.focused_id == Some(input_id)
+                    && matches!(self.last_key_pressed, Some(Key::Down | Key::Up))))
         {
             self.open_combobox_id = Some(id);
         }
@@ -1279,7 +970,7 @@ impl UiContext {
             .collect();
 
         if self.open_combobox_id == Some(id) {
-            if self.dismiss_requested || disabled_prev {
+            if self.overlay_should_dismiss(popup_id) || disabled_prev {
                 self.open_combobox_id = None;
             } else {
                 if !filtered.is_empty() && self.focused_id == Some(input_id) {
@@ -1335,7 +1026,10 @@ impl UiContext {
                     let raw_w = style.width.unwrap_or_else(|| trig_rect.w.max(min_w));
                     let menu_w = raw_w.min((self.viewport_w - 16.0).max(80.0));
                     let row_h = style.item_height.unwrap_or(30.0) + gap;
-                    let est_h = ((filtered.len().max(1) as f32) * row_h).min(max_h) + pad * 2.0 + 4.0;
+                    let est_h = self.prev_rects.get(&popup_id).map_or(
+                        ((filtered.len().max(1) as f32) * row_h).min(max_h) + pad * 2.0 + 4.0,
+                        |r| r.h,
+                    );
                     let menu_x = trig_rect
                         .x
                         .min((self.viewport_w - menu_w - 8.0).max(0.0))
@@ -1351,56 +1045,63 @@ impl UiContext {
                     let mut next_selected: Option<usize> = None;
                     let use_left_justify =
                         style.selected_indicator.is_some() || style.item_align.is_some();
-                    let ov = self.overlay(|ui| {
-                        ui.ids.push_u64(id.0);
-                        if filtered.is_empty() {
-                            let mut empty = ui
-                                .txt("No matches")
-                                .sz(style.font_size.unwrap_or(12.0))
-                                .fg(muted)
-                                .px(8.0)
-                                .py(6.0);
-                            if let Some(ref fam) = style.font_family {
-                                empty = empty.font(fam.as_str());
-                            }
-                            let _ = empty;
-                        } else {
-                            ui.scroll("__combobox_list__", |ui| {
-                                for (fi, &(orig_idx, opt)) in filtered.iter().enumerate() {
-                                    ui.ids.push_u64(orig_idx as u64);
-                                    let is_sel = orig_idx == *selected;
-                                    let is_hl = fi == hl_idx;
-                                    let bg = if is_sel {
-                                        sel_bg
-                                    } else if is_hl {
-                                        hl_bg
-                                    } else {
-                                        item_bg
-                                    };
-                                    let hover_bg = if is_sel {
-                                        style.selected_hover_bg
-                                    } else {
-                                        style.item_hover_bg
-                                    };
-                                    let fg = if is_sel { sel_fg } else { item_fg };
-                                    let mut btn = ui.btn_with(opt, |ui| {
-                                        item_fn(ui, orig_idx, opt, is_sel, is_hl);
-                                    });
-                                    if use_left_justify {
-                                        btn = btn.justify_start();
-                                    }
-                                    if apply_popup_item_style(btn, style, bg, hover_bg, fg, is_sel)
-                                    {
-                                        next_selected = Some(orig_idx);
-                                    }
-                                    ui.ids.pop_id();
+                    let ov = self.build_container_overlay_with_id(
+                        "__combobox_popup__",
+                        popup_id,
+                        |ui| {
+                            ui.ids.push_u64(id.0);
+                            if filtered.is_empty() {
+                                let mut empty = ui
+                                    .txt("No matches")
+                                    .sz(style.font_size.unwrap_or(12.0))
+                                    .fg(muted)
+                                    .px(8.0)
+                                    .py(6.0);
+                                if let Some(ref fam) = style.font_family {
+                                    empty = empty.font(fam.as_str());
                                 }
-                            })
-                            .max_h(max_h)
-                            .gap(gap);
-                        }
-                        ui.ids.pop_id();
-                    });
+                                let _ = empty;
+                            } else {
+                                ui.scroll("__combobox_list__", |ui| {
+                                    for (fi, &(orig_idx, opt)) in filtered.iter().enumerate() {
+                                        ui.ids.push_u64(orig_idx as u64);
+                                        let is_sel = orig_idx == *selected;
+                                        let is_hl = fi == hl_idx;
+                                        let bg = if is_sel {
+                                            sel_bg
+                                        } else if is_hl {
+                                            hl_bg
+                                        } else {
+                                            item_bg
+                                        };
+                                        let hover_bg = if is_sel {
+                                            style.selected_hover_bg
+                                        } else {
+                                            style.item_hover_bg
+                                        };
+                                        let fg = if is_sel { sel_fg } else { item_fg };
+                                        let mut btn = ui.btn_with(opt, |ui| {
+                                            item_fn(ui, orig_idx, opt, is_sel, is_hl);
+                                        });
+                                        if use_left_justify {
+                                            btn = btn.justify_start();
+                                        }
+                                        if apply_popup_item_style(
+                                            btn, style, bg, hover_bg, fg, is_sel,
+                                        ) {
+                                            next_selected = Some(orig_idx);
+                                        }
+                                        ui.ids.pop_id();
+                                    }
+                                })
+                                .max_h(max_h)
+                                .gap(gap);
+                            }
+                            ui.ids.pop_id();
+                        },
+                    );
+                    ov.ui.nodes[ov.node_idx].role = Role::Menu;
+                    ov.ui.nodes[ov.node_idx].hit_testable = true;
                     apply_popup_container_style(ov, style, &theme, menu_x, menu_y, menu_w);
 
                     if let Some(orig_idx) = next_selected {
@@ -1410,6 +1111,20 @@ impl UiContext {
                         }
                         query.set_text("");
                         self.open_combobox_id = None;
+                    } else {
+                        self.register_overlay(OverlayEntry {
+                            id: popup_id,
+                            kind: OverlayKind::Popup,
+                            bounds: self
+                                .prev_rects
+                                .get(&popup_id)
+                                .copied()
+                                .unwrap_or(Rect::ZERO),
+                            trigger_rect: trig_rect,
+                            trap_focus: false,
+                            dismiss_on_outside_click: true,
+                            dismiss_on_escape: true,
+                        });
                     }
                 }
             }
@@ -1422,7 +1137,10 @@ impl UiContext {
         }
     }
 
-    /// Validated numeric input with `-` / `+` stepper buttons and keyboard arrow support.
+    /// Validated numeric input with `-` / `+` stepper buttons, drag-to-scrub, and keyboard arrow support.
+    ///
+    /// For generic integer/float types (`i32`, `u32`, `f64`, etc.), prefix/suffix, or custom drag speed,
+    /// configure via [`NumberInput::new`].
     pub fn number_input(
         &mut self,
         id_label: &str,
@@ -1430,141 +1148,14 @@ impl UiContext {
         step: f32,
         range: RangeInclusive<f32>,
     ) -> StyleBuilder<'_> {
-        let min_v = (*range.start()).min(*range.end());
-        let max_v = (*range.start()).max(*range.end());
-        *value = value.clamp(min_v, max_v);
-        let step_amt = if step.is_finite() && step > 0.0 {
-            step
-        } else {
-            1.0
-        };
-
-        let id = self.ids.id(id_label);
-        let disabled_prev = self.prev_disabled_ids.contains(&id);
-        self.ids.push_u64(id.0);
-        let input_id = self.ids.id("__num_edit__");
-        let dec_id = self.ids.id("-");
-        let inc_id = self.ids.id("+");
-        self.ids.pop_id();
-
-        let mut changed = false;
-        let dec_clicked = !disabled_prev
-            && (self.clicked_id == Some(dec_id) || self.activated_id == Some(dec_id));
-        let inc_clicked = !disabled_prev
-            && (self.clicked_id == Some(inc_id) || self.activated_id == Some(inc_id));
-        if dec_clicked {
-            let next = (*value - step_amt).clamp(min_v, max_v);
-            if (next - *value).abs() > f32::EPSILON {
-                *value = next;
-                changed = true;
-            }
-        }
-        if inc_clicked {
-            let next = (*value + step_amt).clamp(min_v, max_v);
-            if (next - *value).abs() > f32::EPSILON {
-                *value = next;
-                changed = true;
-            }
-        }
-
-        let input_focused = !disabled_prev && self.focused_id == Some(input_id);
-        if input_focused {
-            match self.last_key_pressed {
-                Some(Key::Up) => {
-                    let next = (*value + step_amt).clamp(min_v, max_v);
-                    if (next - *value).abs() > f32::EPSILON {
-                        *value = next;
-                        changed = true;
-                    }
-                }
-                Some(Key::Down) => {
-                    let next = (*value - step_amt).clamp(min_v, max_v);
-                    if (next - *value).abs() > f32::EPSILON {
-                        *value = next;
-                        changed = true;
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        let mut edit_state = self
-            .widget_text_states
-            .remove(&id)
-            .unwrap_or_else(|| TextEditState::with_text(&format_number_clean(*value)));
-        if !input_focused || changed {
-            let formatted = format_number_clean(*value);
-            if edit_state.text() != formatted {
-                edit_state.set_text(&formatted);
-            }
-        }
-
-        let surface = self.theme.surface;
-        let surface_alt = self.theme.surface_alt;
-        let border = self.theme.border;
-        let text_col = self.theme.text;
-        let radius = self.theme.radius;
-
-        let mut builder = self.container_with_id(AxisKind::Row, id_label, id, |ui| {
-            ui.btn("-")
-                .w(28.0)
-                .h(30.0)
-                .px(0.0)
-                .py(0.0)
-                .bg(surface_alt)
-                .fg(text_col)
-                .bd(1.0, border)
-                .r((radius - 2.0).max(4.0));
-
-            let (idx, text_changed) =
-                ui.text_input_node("__num_edit__", &mut edit_state, false, false);
-            ui.nodes[idx].style.grow = 1.0;
-            ui.nodes[idx].style.height = Some(30.0);
-            ui.nodes[idx].style.pad_t = 4.0;
-            ui.nodes[idx].style.pad_b = 4.0;
-            if text_changed {
-                let filtered: String = edit_state
-                    .text()
-                    .chars()
-                    .filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
-                    .collect();
-                if filtered != edit_state.text() {
-                    edit_state.set_text(&filtered);
-                }
-                if let Ok(parsed) = filtered.parse::<f32>() {
-                    if parsed.is_finite() {
-                        let clamped = parsed.clamp(min_v, max_v);
-                        if (clamped - *value).abs() > f32::EPSILON {
-                            *value = clamped;
-                            changed = true;
-                        }
-                    }
-                }
-            }
-
-            ui.btn("+")
-                .w(28.0)
-                .h(30.0)
-                .px(0.0)
-                .py(0.0)
-                .bg(surface_alt)
-                .fg(text_col)
-                .bd(1.0, border)
-                .r((radius - 2.0).max(4.0));
-        });
-        builder.ui.widget_text_states.insert(id, edit_state);
-        builder = builder
-            .w(160.0)
-            .p(3.0)
-            .gap(4.0)
-            .bg(surface)
-            .bd(1.0, border)
-            .r(radius);
-        builder.changed = changed;
-        builder
+        NumberInput::new(id_label, value, range)
+            .step(step)
+            .show(self)
     }
 
-    /// Dual-thumb horizontal range slider (`low <= high`) over `range`. Returns `StyleBuilder` with `.changed()`.
+    /// Dual-thumb horizontal range slider (`low <= high`) over `range`.
+    ///
+    /// For step snapping, compact mode, or custom colors/dimensions, configure via [`RangeSlider::new`].
     pub fn range_slider(
         &mut self,
         label: &str,
@@ -1572,150 +1163,32 @@ impl UiContext {
         high: &mut f32,
         range: RangeInclusive<f32>,
     ) -> StyleBuilder<'_> {
-        let min_v = (*range.start()).min(*range.end());
-        let max_v = (*range.start()).max(*range.end());
-        let span = (max_v - min_v).max(1e-6);
-
-        *low = low.clamp(min_v, max_v);
-        *high = high.clamp(*low, max_v);
-
-        let id = self.ids.id(label);
-        let _ = self.ids.register_interactive(id);
-        let disabled_prev = self.prev_disabled_ids.contains(&id);
-        let mut changed = false;
-
-        if !disabled_prev
-            && (self.just_pressed_id == Some(id)
-                || self.pressed_id == Some(id)
-                || self.clicked_id == Some(id))
-        {
-            if let (Some([px, _]), Some(prev)) =
-                (self.pointer_pos, self.prev_rects.get(&id).copied())
-            {
-                let t = ((px - prev.x) / prev.w.max(1.0)).clamp(0.0, 1.0);
-                let val = min_v + t * span;
-                let active_thumb = if self.just_pressed_id == Some(id)
-                    || !self.range_drag_thumb.contains_key(&id)
-                {
-                    let d_low = (val - *low).abs();
-                    let d_high = (val - *high).abs();
-                    let pick = if d_low <= d_high { 0 } else { 1 };
-                    self.range_drag_thumb.insert(id, pick);
-                    pick
-                } else {
-                    self.range_drag_thumb.get(&id).copied().unwrap_or(0)
-                };
-                if active_thumb == 0 {
-                    let next = val.min(*high);
-                    if (next - *low).abs() > f32::EPSILON {
-                        *low = next;
-                        changed = true;
-                    }
-                } else {
-                    let next = val.max(*low);
-                    if (next - *high).abs() > f32::EPSILON {
-                        *high = next;
-                        changed = true;
-                    }
-                }
-            }
-        } else if !disabled_prev && self.focused_id == Some(id) {
-            let step = span * 0.02;
-            let active_thumb = self.range_drag_thumb.get(&id).copied().unwrap_or(1);
-            match self.last_key_pressed {
-                Some(Key::Right) => {
-                    if active_thumb == 0 {
-                        *low = (*low + step).min(*high);
-                    } else {
-                        *high = (*high + step).min(max_v);
-                    }
-                    changed = true;
-                }
-                Some(Key::Left) => {
-                    if active_thumb == 0 {
-                        *low = (*low - step).max(min_v);
-                    } else {
-                        *high = (*high - step).max(*low);
-                    }
-                    changed = true;
-                }
-                _ => {}
-            }
-        }
-
-        let n_low = ((*low - min_v) / span).clamp(0.0, 1.0);
-        let n_high = ((*high - min_v) / span).clamp(n_low, 1.0);
-        let surface = self.theme.surface;
-        let surface_alt = self.theme.surface_alt;
-        let border_col = self.theme.border;
-        let primary = self.theme.primary;
-        let on_primary = self.theme.on_primary;
-        let text_col = self.theme.text;
-        let muted = self.theme.text_muted;
-        let radius = self.theme.radius;
-        let readout = format!("{low:.2} .. {high:.2}");
-
-        let mut builder = self
-            .col(|ui| {
-                ui.row(|ui| {
-                    ui.txt(label).fg(text_col).grow(1.0);
-                    ui.txt(&readout).fg(muted).sz(12.0);
-                })
-                .gap(8.0);
-
-                let focused = ui.focused_id == Some(id);
-                let focus_col = ui.theme.focus_ring;
-                let left_g = n_low.max(0.001);
-                let mid_g = (n_high - n_low).max(0.02);
-                let right_g = (1.0 - n_high).max(0.001);
-                let track = ui.container_with_id(AxisKind::Row, label, id, |ui| {
-                    ui.txt("").grow(left_g).h(8.0);
-                    ui.txt("")
-                        .w(10.0)
-                        .h(14.0)
-                        .bg(on_primary)
-                        .bd(2.0, primary)
-                        .circle();
-                    ui.txt("").grow(mid_g).h(8.0).bg(primary).r(4.0);
-                    ui.txt("")
-                        .w(10.0)
-                        .h(14.0)
-                        .bg(on_primary)
-                        .bd(2.0, primary)
-                        .circle();
-                    ui.txt("").grow(right_g).h(8.0);
-                });
-                let node = &mut track.ui.nodes[track.node_idx];
-                node.role = Role::Slider;
-                node.semantic_value = Some(readout);
-                node.focusable = true;
-                node.hit_testable = true;
-                node.style.height = Some(18.0);
-                node.style.pad_l = 4.0;
-                node.style.pad_r = 4.0;
-                node.style.pad_t = 2.0;
-                node.style.pad_b = 2.0;
-                node.style.bg = Some(surface_alt);
-                node.style.border_width = if focused { 2.0 } else { 1.0 };
-                node.style.border_color = if focused { focus_col } else { border_col };
-                node.style.radius = 9.0;
-            })
-            .p(12.0)
-            .gap(8.0)
-            .bg(surface)
-            .bd(1.0, border_col)
-            .r(radius);
-        builder.changed = changed;
-        builder
+        RangeSlider::new(label, low, high, range).show(self)
     }
 
     /// Interactive RGBA / HSV color picker swatch with overlay SV plane, hue/alpha sliders, and hex input.
+    ///
+    /// For popover geometry, alpha bar visibility, or visual overrides, configure via [`ColorPicker::new`].
     pub fn color_picker(&mut self, id_label: &str, color: &mut Color) -> StyleBuilder<'_> {
+        self.color_picker_styled(
+            id_label,
+            color,
+            &super::builders::ColorPickerStyle::default(),
+        )
+    }
+
+    pub(super) fn color_picker_styled(
+        &mut self,
+        id_label: &str,
+        color: &mut Color,
+        style: &super::builders::ColorPickerStyle,
+    ) -> StyleBuilder<'_> {
         let id = self.ids.id(id_label);
         let disabled_prev = self.prev_disabled_ids.contains(&id);
         let mut changed = false;
         let current = *color;
-        let hex_label = if current.a == 255 {
+        let show_alpha = style.show_alpha.unwrap_or(true);
+        let hex_label = if !show_alpha || current.a == 255 {
             format!("#{:02X}{:02X}{:02X}", current.r, current.g, current.b)
         } else {
             format!(
@@ -1729,13 +1202,20 @@ impl UiContext {
         let border = self.theme.border;
         let text_col = self.theme.text;
         let radius = self.theme.radius;
+        let (swatch_w, swatch_h) = style
+            .swatch_size
+            .map(|s| {
+                let sz = s.max(8.0);
+                (sz, sz)
+            })
+            .unwrap_or((20.0, 16.0));
 
         let mut swatch_clicked = false;
         let builder = self.container_with_id(AxisKind::Row, id_label, id, |ui| {
             let mut btn = ui.btn_with("__color_swatch__", |ui| {
                 ui.txt("")
-                    .w(20.0)
-                    .h(16.0)
+                    .w(swatch_w)
+                    .h(swatch_h)
                     .bg(current)
                     .bd(1.0, border)
                     .r(4.0);
@@ -1754,7 +1234,7 @@ impl UiContext {
         });
         let trigger_idx = builder.node_idx;
         if swatch_clicked {
-            builder.ui.open_color_picker_id = if builder.ui.open_color_picker_id == Some(id) {
+            builder.ui.open_picker_id = if builder.ui.open_picker_id == Some(id) {
                 None
             } else {
                 let hsv = rgb_to_hsv(current);
@@ -1763,9 +1243,12 @@ impl UiContext {
             };
         }
 
-        if self.open_color_picker_id == Some(id) {
-            if self.dismiss_requested || disabled_prev {
-                self.open_color_picker_id = None;
+        if self.open_picker_id == Some(id) {
+            self.ids.push_u64(id.0);
+            let pop_id = self.ids.id("__color_popover__");
+            self.ids.pop_id();
+            if self.overlay_should_dismiss(pop_id) || disabled_prev {
+                self.open_picker_id = None;
             } else {
                 let trig_rect = self
                     .prev_rects
@@ -1779,7 +1262,6 @@ impl UiContext {
                     .unwrap_or_else(|| rgb_to_hsv(current));
 
                 self.ids.push_u64(id.0);
-                let pop_id = self.ids.id("__color_popover__");
                 self.ids.push_u64(pop_id.0);
                 let sv_id = self.ids.id("__color_sv__");
                 let hue_id = self.ids.id("__color_hue__");
@@ -1787,7 +1269,9 @@ impl UiContext {
                 let hex_id = self.ids.id("__color_hex__");
                 let _ = self.ids.register_interactive(sv_id);
                 let _ = self.ids.register_interactive(hue_id);
-                let _ = self.ids.register_interactive(alpha_id);
+                if show_alpha {
+                    let _ = self.ids.register_interactive(alpha_id);
+                }
                 self.ids.pop_id();
                 self.ids.pop_id();
 
@@ -1813,8 +1297,9 @@ impl UiContext {
                                 changed = true;
                             }
                         }
-                    } else if self.just_pressed_id == Some(alpha_id)
-                        || self.pressed_id == Some(alpha_id)
+                    } else if show_alpha
+                        && (self.just_pressed_id == Some(alpha_id)
+                            || self.pressed_id == Some(alpha_id))
                     {
                         if let Some(r) = self.prev_rects.get(&alpha_id).copied() {
                             let a =
@@ -1834,67 +1319,47 @@ impl UiContext {
                     .remove(&hex_id)
                     .unwrap_or_else(|| TextEditState::with_text(&hex_label));
                 if self.focused_id != Some(hex_id) || changed {
-                    let updated_hex = format!(
-                        "#{:02X}{:02X}{:02X}{:02X}",
-                        color.r, color.g, color.b, color.a
-                    );
+                    let updated_hex = if show_alpha {
+                        format!(
+                            "#{:02X}{:02X}{:02X}{:02X}",
+                            color.r, color.g, color.b, color.a
+                        )
+                    } else {
+                        format!("#{:02X}{:02X}{:02X}", color.r, color.g, color.b)
+                    };
                     if hex_state.text() != updated_hex {
                         hex_state.set_text(&updated_hex);
                     }
                 }
 
-                // Build SV gradient + Hue bar Canvas2D commands.
-                let sv_w = 180.0_f32;
-                let sv_h = 120.0_f32;
-                let mut sv_canvas = Canvas2D::new([0.0, 0.0]);
-                let cols = 12usize;
-                let rows = 8usize;
-                let cw = sv_w / cols as f32;
-                let ch = sv_h / rows as f32;
-                for gy in 0..rows {
-                    let v = 1.0 - (gy as f32 + 0.5) / rows as f32;
-                    for gx in 0..cols {
-                        let s = (gx as f32 + 0.5) / cols as f32;
-                        sv_canvas.rect(
-                            Rect::new(gx as f32 * cw, gy as f32 * ch, cw + 0.5, ch + 0.5),
-                            hsv_to_rgb(hsv[0], s, v, 255),
-                            0.0,
-                        );
-                    }
-                }
-                let hx = hsv[1] * sv_w;
-                let hy = (1.0 - hsv[2]) * sv_h;
-                sv_canvas.rect(Rect::new(hx - 4.0, hy - 4.0, 8.0, 8.0), Color::WHITE, 4.0);
+                // Smooth analytic GPU gradient SV plane, 6-stop Hue bar, and optional checkerboard Alpha bar.
+                let pad = 12.0_f32;
+                let (pop_w, inner_w) = if let Some(w) = style.popover_width {
+                    let pw = w.max(120.0);
+                    (pw, (pw - pad * 2.0).max(80.0))
+                } else {
+                    let iw = style.sv_size.map_or(180.0, |s| s.max(64.0));
+                    (iw + pad * 2.0, iw)
+                };
+                let sv_w = inner_w;
+                let sv_h = style.sv_size.map_or(120.0, |s| s.max(48.0));
+                let pure_hue = hsv_to_rgb(hsv[0], 1.0, 1.0, 255);
+                let hx = (hsv[1] * sv_w - 5.0).clamp(-3.0, sv_w - 7.0);
+                let hy = ((1.0 - hsv[2]) * sv_h - 5.0).clamp(-3.0, sv_h - 7.0);
 
-                let hue_w = 180.0_f32;
-                let hue_h = 14.0_f32;
-                let mut hue_canvas = Canvas2D::new([0.0, 0.0]);
-                let h_segs = 18usize;
-                let hw = hue_w / h_segs as f32;
-                for i in 0..h_segs {
-                    let h_deg = (i as f32 + 0.5) / h_segs as f32 * 360.0;
-                    hue_canvas.rect(
-                        Rect::new(i as f32 * hw, 0.0, hw + 0.5, hue_h),
-                        hsv_to_rgb(h_deg, 1.0, 1.0, 255),
-                        0.0,
-                    );
-                }
-                let hue_x = (hsv[0] / 360.0) * hue_w;
-                hue_canvas.rect(Rect::new(hue_x - 2.0, 0.0, 4.0, hue_h), Color::WHITE, 2.0);
+                let hue_w = inner_w;
+                let hue_h = style.bar_height.map_or(14.0, |h| h.max(6.0));
+                let hue_x = ((hsv[0] / 360.0) * hue_w - 3.0).clamp(-1.0, hue_w - 5.0);
+                let alpha_x = ((f32::from(color.a) / 255.0) * hue_w - 3.0).clamp(-1.0, hue_w - 5.0);
+                let col_opaque = Color::rgba(color.r, color.g, color.b, 255);
+                let col_trans = Color::rgba(color.r, color.g, color.b, 0);
 
-                let alpha_x = (f32::from(color.a) / 255.0) * hue_w;
-                let mut alpha_canvas = Canvas2D::new([0.0, 0.0]);
-                let a_segs = 12usize;
-                let aw = hue_w / a_segs as f32;
-                for i in 0..a_segs {
-                    let a_val = ((i as f32 + 0.5) / a_segs as f32 * 255.0).round() as u8;
-                    alpha_canvas.rect(
-                        Rect::new(i as f32 * aw, 0.0, aw + 0.5, hue_h),
-                        Color::rgba(color.r, color.g, color.b, a_val),
-                        0.0,
-                    );
-                }
-                alpha_canvas.rect(Rect::new(alpha_x - 2.0, 0.0, 4.0, hue_h), Color::WHITE, 2.0);
+                let pop_bg = style.popover_bg.unwrap_or(surface);
+                let (pop_bd_w, pop_bd_col) = style.popover_bd.unwrap_or((1.0, border));
+                let pop_radius = style.popover_radius.unwrap_or(radius);
+                let (pop_shadow_blur, pop_shadow_col) = style
+                    .popover_shadow
+                    .unwrap_or((14.0, Color::rgba(0, 0, 0, 130)));
 
                 let clicked_outside = if let (Some([px, py]), Some(pr)) =
                     (self.just_pressed_pos, self.prev_rects.get(&pop_id).copied())
@@ -1905,83 +1370,165 @@ impl UiContext {
                 };
 
                 let mut hex_changed = false;
-                let pop_y =
-                    if trig_rect.y + trig_rect.h + 230.0 > self.viewport_h && trig_rect.y > 235.0 {
-                        (trig_rect.y - 230.0).max(4.0)
-                    } else {
-                        trig_rect.y + trig_rect.h + 4.0
-                    };
+                let est_pop_h = sv_h + hue_h * (if show_alpha { 2.0 } else { 1.0 }) + 82.0;
+                let pop_y = if trig_rect.y + trig_rect.h + est_pop_h > self.viewport_h
+                    && trig_rect.y > est_pop_h + 5.0
+                {
+                    (trig_rect.y - est_pop_h).max(4.0)
+                } else {
+                    trig_rect.y + trig_rect.h + 4.0
+                };
 
                 let pop_builder =
                     self.build_container_overlay_with_id("__color_popover__", pop_id, |ui| {
-                        for (cid, clabel, cw, ch, cmds) in [
-                            (sv_id, "ColorSV", sv_w, sv_h, sv_canvas.cmds),
-                            (hue_id, "ColorHue", hue_w, hue_h, hue_canvas.cmds),
-                            (alpha_id, "ColorAlpha", hue_w, hue_h, alpha_canvas.cmds),
-                        ] {
-                            ui.alloc_node(
-                                LayoutNode {
-                                    id: cid,
-                                    role: Role::Viewport,
-                                    kind: AxisKind::Leaf,
-                                    style: Style {
-                                        width: Some(cw),
-                                        height: Some(ch),
-                                        radius: 4.0,
-                                        border_width: 1.0,
-                                        border_color: border,
-                                        ..Style::default()
-                                    },
-                                    label: String::from(clabel),
-                                    semantic_value: None,
-                                    text: None,
-                                    rich_spans: None,
-                                    rich_links: Vec::new(),
-                                    sparkline_samples: None,
-                                    image_tex: None,
-                                    viewport_data: Some((
-                                        cmds,
-                                        SceneSnapshot {
-                                            camera: Camera3D::default(),
-                                            draws: Vec::new(),
-                                            msaa_samples: 4,
-                                        },
-                                    )),
-                                    is_scroll: false,
-                                    scroll_offset_y: 0.0,
-                                    focusable: false,
-                                    hit_testable: true,
-                                    enabled: true,
-                                    is_overlay: true,
-                                    children: Vec::new(),
-                                    intrinsic_w: cw,
-                                    intrinsic_h: ch,
-                                    content_w: cw,
-                                    content_h: ch,
-                                    rect: Rect::ZERO,
+                        // Smooth 2D SV gradient plane (horizontal White->Hue + vertical Transparent->Black).
+                        let sv_box =
+                            ui.container_with_id(AxisKind::ZStack, "ColorSV", sv_id, |ui| {
+                                ui.txt("")
+                                    .w(sv_w)
+                                    .h(sv_h)
+                                    .bg_grad(Color::WHITE, pure_hue, 0.0)
+                                    .r(4.0);
+                                ui.txt("")
+                                    .w(sv_w)
+                                    .h(sv_h)
+                                    .bg_grad(Color::rgba(0, 0, 0, 0), Color::BLACK, 90.0)
+                                    .r(4.0);
+                                ui.txt("")
+                                    .w(10.0)
+                                    .h(10.0)
+                                    .bg(Color::TRANSPARENT)
+                                    .bd(2.0, Color::WHITE)
+                                    .circle()
+                                    .offset(hx, hy);
+                            });
+                        let sv_idx = sv_box.node_idx;
+                        sv_box.ui.nodes[sv_idx].hit_testable = true;
+                        sv_box.ui.nodes[sv_idx].is_overlay = true;
+                        sv_box.w(sv_w).h(sv_h).r(4.0).bd(1.0, border).clip();
+
+                        // Smooth 6-stop Hue spectrum bar.
+                        let hue_stops = [
+                            Color::rgb(255, 0, 0),
+                            Color::rgb(255, 255, 0),
+                            Color::rgb(0, 255, 0),
+                            Color::rgb(0, 255, 255),
+                            Color::rgb(0, 0, 255),
+                            Color::rgb(255, 0, 255),
+                            Color::rgb(255, 0, 0),
+                        ];
+                        let seg_w = hue_w / 6.0;
+                        let hue_box =
+                            ui.container_with_id(AxisKind::ZStack, "ColorHue", hue_id, |ui| {
+                                ui.row(|ui| {
+                                    for i in 0..6 {
+                                        ui.txt("").w(seg_w).h(hue_h).bg_grad(
+                                            hue_stops[i],
+                                            hue_stops[i + 1],
+                                            0.0,
+                                        );
+                                    }
+                                })
+                                .w(hue_w)
+                                .h(hue_h)
+                                .r(4.0)
+                                .clip();
+                                ui.txt("")
+                                    .w(6.0)
+                                    .h(hue_h)
+                                    .bg(Color::WHITE)
+                                    .bd(1.0, Color::rgba(0, 0, 0, 160))
+                                    .r(3.0)
+                                    .offset(hue_x, 0.0);
+                            });
+                        let hue_idx = hue_box.node_idx;
+                        hue_box.ui.nodes[hue_idx].hit_testable = true;
+                        hue_box.ui.nodes[hue_idx].is_overlay = true;
+                        hue_box.w(hue_w).h(hue_h).r(4.0).bd(1.0, border).clip();
+
+                        // Smooth checkerboard-backed Alpha gradient bar (when enabled).
+                        if show_alpha {
+                            let alpha_box = ui.container_with_id(
+                                AxisKind::ZStack,
+                                "ColorAlpha",
+                                alpha_id,
+                                |ui| {
+                                    let cells = 18usize;
+                                    let cell_w = hue_w / cells as f32;
+                                    ui.col(|ui| {
+                                        for row_i in 0..2 {
+                                            ui.row(|ui| {
+                                                for col_i in 0..cells {
+                                                    let light = (row_i + col_i) % 2 == 0;
+                                                    let c = if light {
+                                                        Color::rgb(200, 204, 212)
+                                                    } else {
+                                                        Color::rgb(130, 136, 148)
+                                                    };
+                                                    ui.txt("").w(cell_w).h(hue_h * 0.5).bg(c);
+                                                }
+                                            })
+                                            .w(hue_w)
+                                            .h(hue_h * 0.5);
+                                        }
+                                    })
+                                    .w(hue_w)
+                                    .h(hue_h);
+                                    ui.txt("")
+                                        .w(hue_w)
+                                        .h(hue_h)
+                                        .bg_grad(col_trans, col_opaque, 0.0);
+                                    ui.txt("")
+                                        .w(6.0)
+                                        .h(hue_h)
+                                        .bg(Color::WHITE)
+                                        .bd(1.0, Color::rgba(0, 0, 0, 160))
+                                        .r(3.0)
+                                        .offset(alpha_x, 0.0);
                                 },
-                                true,
                             );
+                            let alpha_idx = alpha_box.node_idx;
+                            alpha_box.ui.nodes[alpha_idx].hit_testable = true;
+                            alpha_box.ui.nodes[alpha_idx].is_overlay = true;
+                            alpha_box.w(hue_w).h(hue_h).r(4.0).bd(1.0, border).clip();
                         }
-                        let (h_idx, tc) =
-                            ui.text_input_node("__color_hex__", &mut hex_state, false, false);
-                        ui.nodes[h_idx].style.width = Some(180.0);
+
+                        let (h_idx, tc, _) = ui.text_input_node(
+                            "__color_hex__",
+                            &mut hex_state,
+                            false,
+                            false,
+                            true,
+                            false,
+                            true,
+                        );
+                        ui.nodes[h_idx].style.width = Some(inner_w);
                         ui.nodes[h_idx].style.mono = true;
                         hex_changed = tc;
                     });
-                pop_builder
+                let mut pop_b = pop_builder
                     .pos(trig_rect.x, pop_y)
                     .clamp_viewport()
-                    .w(204.0)
-                    .p(12.0)
+                    .w(pop_w)
+                    .p(pad)
                     .gap(8.0)
-                    .bg(surface)
-                    .bd(1.0, border)
-                    .r(radius)
-                    .shadow(14.0, Color::rgba(0, 0, 0, 130));
+                    .bg(pop_bg)
+                    .r(pop_radius);
+                if pop_bd_w > 0.0 {
+                    pop_b = pop_b.bd(pop_bd_w, pop_bd_col);
+                }
+                if pop_shadow_blur > 0.0 {
+                    pop_b = pop_b.shadow(pop_shadow_blur, pop_shadow_col);
+                }
+                let _ = pop_b;
 
                 if hex_changed {
                     if let Some(parsed) = parse_hex_color(&hex_state.text()) {
+                        let parsed = if show_alpha {
+                            parsed
+                        } else {
+                            Color::rgba(parsed.r, parsed.g, parsed.b, color.a)
+                        };
                         if parsed != *color {
                             *color = parsed;
                             self.color_picker_hsv.insert(id, rgb_to_hsv(parsed));
@@ -1991,7 +1538,17 @@ impl UiContext {
                 }
                 self.widget_text_states.insert(hex_id, hex_state);
                 if clicked_outside {
-                    self.open_color_picker_id = None;
+                    self.open_picker_id = None;
+                } else {
+                    self.register_overlay(OverlayEntry {
+                        id: pop_id,
+                        kind: OverlayKind::Popup,
+                        bounds: self.prev_rects.get(&pop_id).copied().unwrap_or(Rect::ZERO),
+                        trigger_rect: trig_rect,
+                        trap_focus: false,
+                        dismiss_on_outside_click: true,
+                        dismiss_on_escape: true,
+                    });
                 }
             }
         }
@@ -2001,16 +1558,6 @@ impl UiContext {
             node_idx: trigger_idx,
             changed,
         }
-    }
-}
-
-fn format_number_clean(v: f32) -> String {
-    if (v.fract()).abs() < 1e-4 {
-        format!("{:.0}", v)
-    } else {
-        let s = format!("{v:.3}");
-        let trimmed = s.trim_end_matches('0').trim_end_matches('.');
-        trimmed.to_owned()
     }
 }
 
@@ -2066,7 +1613,29 @@ fn hsv_to_rgb(h: f32, s: f32, v: f32, a: u8) -> Color {
     )
 }
 
-fn format_key_name(key: Key) -> String {
+pub(super) fn format_chord_name(mods: Modifiers, key: Key) -> String {
+    let mut parts: Vec<&'static str> = Vec::with_capacity(4);
+    if mods.ctrl {
+        parts.push("Ctrl");
+    }
+    if mods.alt {
+        parts.push("Alt");
+    }
+    if mods.shift {
+        parts.push("Shift");
+    }
+    if mods.super_key {
+        parts.push("Super");
+    }
+    let key_str = format_key_name(key);
+    if parts.is_empty() {
+        key_str
+    } else {
+        format!("{}+{}", parts.join("+"), key_str)
+    }
+}
+
+pub(super) fn format_key_name(key: Key) -> String {
     match key {
         Key::Tab => String::from("Tab"),
         Key::Enter => String::from("Enter"),

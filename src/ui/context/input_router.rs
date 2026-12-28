@@ -37,6 +37,18 @@ impl UiContext {
         self.prev_pointer_pos = Some([x, y]);
         self.pointer_pos = Some([x, y]);
 
+        let mut promoted_drag = false;
+        if self.active_drag.is_none() {
+            if let Some((src_id, [sx, sy], _)) = self.drag_candidate.as_ref() {
+                if self.pressed_id == Some(*src_id) && (x - *sx).hypot(y - *sy) >= 4.0 {
+                    if let Some((sid, _, payload)) = self.drag_candidate.take() {
+                        self.active_drag = Some((sid, payload));
+                        promoted_drag = true;
+                    }
+                }
+            }
+        }
+
         let next_hover = self.hit_test(x, y);
         let hover_changed = next_hover != self.hovered_id;
         self.hovered_id = next_hover;
@@ -44,8 +56,15 @@ impl UiContext {
             self.hover_anchor_id = next_hover;
             self.hover_elapsed_s = 0.0;
         }
-        let needs_redraw =
-            hover_changed || self.pressed_id.is_some() || self.has_active_cursor_glow;
+        let needs_redraw = hover_changed
+            || self.pressed_id.is_some()
+            || self.active_drag.is_some()
+            || promoted_drag
+            || self.has_active_cursor_glow
+            || self
+                .prev_pointer_track_rects
+                .iter()
+                .any(|r| r.contains(x, y));
         if needs_redraw {
             self.dirty = true;
         }
@@ -87,6 +106,8 @@ impl UiContext {
         let had_table_drag = self.table_resize_drag.take().is_some();
         let had_range_drag = !self.range_drag_thumb.is_empty();
         let had_text_drag = self.text_select_anchor.take().is_some();
+        let had_dnd = self.drag_candidate.take().is_some() || self.active_drag.take().is_some();
+        self.dropped_drag = None;
         self.just_pressed_pos = None;
         self.frame_pointer_delta = [0.0, 0.0];
         self.range_drag_thumb.clear();
@@ -96,6 +117,7 @@ impl UiContext {
             || had_table_drag
             || had_range_drag
             || had_text_drag
+            || had_dnd
             || had_scrollbar_drag;
         if changed {
             self.dirty = true;
@@ -118,6 +140,22 @@ impl UiContext {
             return;
         };
         let hit = self.hit_test_node(px, py);
+        if matches!(button, PointerButton::Left | PointerButton::Right) {
+            if let Some(top) = self
+                .prev_overlays
+                .iter()
+                .rev()
+                .find(|e| e.dismiss_on_outside_click)
+            {
+                let in_overlay = top.bounds.contains(px, py);
+                let in_trigger = top.trigger_rect.w > 0.0
+                    && top.trigger_rect.h > 0.0
+                    && top.trigger_rect.contains(px, py);
+                if !in_overlay && !in_trigger {
+                    self.outside_click_dismiss_id = Some(top.id);
+                }
+            }
+        }
         match button {
             PointerButton::Left => {
                 self.just_pressed_id = hit.as_ref().map(|h| h.id);
@@ -151,7 +189,12 @@ impl UiContext {
         match button {
             PointerButton::Left => {
                 let pressed = self.pressed_id.take();
-                if let (Some(pressed_id), Some([px, py])) = (pressed, self.pointer_pos) {
+                self.drag_candidate = None;
+                if let Some((_, payload)) = self.active_drag.take() {
+                    if let Some(pos) = self.pointer_pos {
+                        self.dropped_drag = Some((pos, payload));
+                    }
+                } else if let (Some(pressed_id), Some([px, py])) = (pressed, self.pointer_pos) {
                     if self.hit_test(px, py) == Some(pressed_id) {
                         self.clicked_id = Some(pressed_id);
                         if self.last_click_id == Some(pressed_id)
@@ -187,6 +230,7 @@ impl UiContext {
         if let Some(cap_id) = self.capturing_keybind_id.take() {
             if key != Key::Escape {
                 self.captured_key = Some((cap_id, key));
+                self.captured_chord = Some((cap_id, modifiers, key));
             }
             self.dirty = true;
             return;
@@ -203,7 +247,9 @@ impl UiContext {
 
         match key {
             Key::Tab => {
-                self.cycle_focus(modifiers.shift);
+                if !self.focused_tab_indent {
+                    self.cycle_focus(modifiers.shift);
+                }
                 self.dirty = true;
             }
             Key::Enter | Key::Space => {
@@ -216,8 +262,22 @@ impl UiContext {
                     self.dirty = true;
                 }
             }
+            Key::Escape
+                if self.escape_capture_id.is_some()
+                    && self.escape_capture_id == self.focused_id =>
+            {
+                self.dirty = true;
+            }
             Key::Escape => {
                 self.dismiss_requested = true;
+                if let Some(top) = self
+                    .prev_overlays
+                    .iter()
+                    .rev()
+                    .find(|e| e.dismiss_on_escape)
+                {
+                    self.dismiss_overlay_id = Some(top.id);
+                }
                 self.dirty = true;
             }
             _ => {
@@ -253,12 +313,21 @@ impl UiContext {
     }
 
     fn cycle_focus(&mut self, reverse: bool) {
-        let focusable: Vec<WidgetId> = self
-            .semantics
+        let modal_trapped = self
+            .prev_overlays
             .iter()
-            .filter(|n| n.focusable && n.enabled)
-            .map(|n| n.id)
-            .collect();
+            .rev()
+            .any(|e| e.kind == OverlayKind::Modal && e.trap_focus)
+            && !self.modal_focus_ids.is_empty();
+        let focusable: Vec<WidgetId> = if modal_trapped {
+            self.modal_focus_ids.clone()
+        } else {
+            self.semantics
+                .iter()
+                .filter(|n| n.focusable && n.enabled)
+                .map(|n| n.id)
+                .collect()
+        };
 
         if focusable.is_empty() {
             self.focused_id = None;
@@ -278,6 +347,7 @@ impl UiContext {
             (Some(i), true) => i - 1,
         };
         self.focused_id = Some(focusable[next_idx]);
+        self.scroll_into_view_target = self.focused_id;
         self.focus_visible = true;
         self.sync_focused_is_text();
     }
@@ -396,7 +466,9 @@ impl UiContext {
                             return true;
                         }
                     }
-                    DrawCmd::Sparkline { rect, .. } | DrawCmd::Viewport { rect, .. } => {
+                    DrawCmd::Sparkline { rect, .. }
+                    | DrawCmd::Segments { rect, .. }
+                    | DrawCmd::Viewport { rect, .. } => {
                         if clips.last().is_none_or(|c| c.contains(px, py)) && rect.contains(px, py)
                         {
                             return true;

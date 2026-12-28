@@ -1,4 +1,5 @@
-use crate::sys::history::History;
+const MAX_UNDO_OPS: usize = 256;
+const COALESCE_WINDOW_S: f64 = 0.6;
 
 fn is_grapheme_extend(ch: char) -> bool {
     matches!(
@@ -11,7 +12,16 @@ fn is_grapheme_extend(ch: char) -> bool {
             | '\u{FE20}'..='\u{FE2F}'
             | '\u{1F3FB}'..='\u{1F3FF}'
             | '\u{E0100}'..='\u{E01EF}'
+            | '\u{1160}'..='\u{11FF}'
     )
+}
+
+fn is_regional_indicator(ch: char) -> bool {
+    matches!(ch, '\u{1F1E6}'..='\u{1F1FF}')
+}
+
+fn is_hangul_leading(ch: char) -> bool {
+    matches!(ch, '\u{1100}'..='\u{115F}')
 }
 
 fn prev_grapheme_start(left: &str) -> usize {
@@ -25,6 +35,22 @@ fn prev_grapheme_start(left: &str) -> usize {
     let Some((mut start, mut ch)) = iter.next() else {
         return 0;
     };
+    if is_regional_indicator(ch) {
+        let mut count = 1usize;
+        for (_, c) in iter.clone() {
+            if is_regional_indicator(c) {
+                count += 1;
+            } else {
+                break;
+            }
+        }
+        if count.is_multiple_of(2) {
+            if let Some((prev_i, _)) = iter.next() {
+                return prev_i;
+            }
+        }
+        return start;
+    }
     loop {
         while is_grapheme_extend(ch) {
             if let Some((prev_i, prev_ch)) = iter.next() {
@@ -34,7 +60,14 @@ fn prev_grapheme_start(left: &str) -> usize {
                 return 0;
             }
         }
-        // Check if preceded by a ZWJ joining sequence.
+        if let Some((prev_i, prev_ch)) = iter.clone().next() {
+            if is_hangul_leading(prev_ch) && matches!(ch, '\u{1100}'..='\u{11FF}') {
+                iter.next();
+                start = prev_i;
+                ch = prev_ch;
+                continue;
+            }
+        }
         if let Some((zwj_i, '\u{200D}')) = iter.clone().next() {
             iter.next();
             if let Some((prev_i, prev_ch)) = iter.next() {
@@ -60,6 +93,15 @@ fn next_grapheme_end(right: &str) -> usize {
         return right.len();
     };
     let mut end = first_ch.len_utf8();
+
+    if is_regional_indicator(first_ch) {
+        if let Some((idx, ch)) = iter.next() {
+            if is_regional_indicator(ch) {
+                return idx + ch.len_utf8();
+            }
+        }
+        return end;
+    }
 
     loop {
         while let Some((idx, ch)) = iter.clone().next() {
@@ -151,7 +193,17 @@ fn next_word_end(right: &str) -> usize {
     pos + ch.len_utf8()
 }
 
-/// Gap-buffer text editor state with grapheme-aware cursor, selection, undo/redo, and IME preedit.
+#[derive(Clone, Debug)]
+struct EditOp {
+    pos: usize,
+    deleted: String,
+    inserted: String,
+    cursor_before: usize,
+    cursor_after: usize,
+    time_s: f64,
+}
+
+/// Gap-buffer text editor state with grapheme-aware cursor, selection, delta undo/redo, scrolling, and IME preedit.
 #[derive(Clone, Debug)]
 pub struct TextEditState {
     buf: Vec<u8>,
@@ -159,7 +211,17 @@ pub struct TextEditState {
     gap_end: usize,
     selection_anchor: Option<usize>,
     ime_preedit: Option<String>,
-    history: History<(String, usize)>,
+    undo_stack: Vec<EditOp>,
+    redo_stack: Vec<EditOp>,
+    edit_clock_s: f64,
+    /// Horizontal scroll offset in logical points (used by single-line text inputs).
+    pub scroll_x: f32,
+    /// Vertical scroll offset in logical points (used by multi-line text areas).
+    pub scroll_y: f32,
+    /// Preferred horizontal caret coordinate preserved across consecutive vertical arrow moves.
+    pub preferred_x: Option<f32>,
+    /// Timestamp (seconds) of the last cursor or text edit activity, used for caret blink cadence.
+    pub last_activity_time_s: f64,
 }
 
 impl Default for TextEditState {
@@ -185,8 +247,24 @@ impl TextEditState {
             gap_end: cap,
             selection_anchor: None,
             ime_preedit: None,
-            history: History::new(128),
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            edit_clock_s: 0.0,
+            scroll_x: 0.0,
+            scroll_y: 0.0,
+            preferred_x: None,
+            last_activity_time_s: 0.0,
         }
+    }
+
+    /// Updates the internal edit clock in seconds used for undo coalescing and caret blinking.
+    pub fn set_clock_s(&mut self, now_s: f64) {
+        self.edit_clock_s = now_s;
+    }
+
+    /// Marks cursor/edit activity at the current clock timestamp so the caret stays solid briefly.
+    pub fn mark_activity(&mut self) {
+        self.last_activity_time_s = self.edit_clock_s;
     }
 
     /// Returns the total byte length of the logical text.
@@ -214,7 +292,22 @@ impl TextEditState {
 
     /// Replaces the entire buffer contents and places the cursor at the end.
     pub fn set_text(&mut self, s: &str) {
-        self.record_history();
+        let old = self.text();
+        let cursor_before = self.cursor();
+        if old != s {
+            self.push_op(EditOp {
+                pos: 0,
+                deleted: old,
+                inserted: String::from(s),
+                cursor_before,
+                cursor_after: s.len(),
+                time_s: 0.0,
+            });
+        }
+        self.replace_raw_contents(s, s.len());
+    }
+
+    fn replace_raw_contents(&mut self, s: &str, cursor: usize) {
         self.buf.clear();
         let cap = s.len().checked_add(64).unwrap_or(s.len());
         self.buf.resize(cap, 0);
@@ -223,6 +316,8 @@ impl TextEditState {
         self.gap_end = cap;
         self.selection_anchor = None;
         self.ime_preedit = None;
+        self.preferred_x = None;
+        self.move_gap_to(cursor);
     }
 
     fn left_str(&self) -> &str {
@@ -233,9 +328,31 @@ impl TextEditState {
         core::str::from_utf8(&self.buf[self.gap_end..]).unwrap_or("")
     }
 
-    fn record_history(&mut self) {
-        let snap = (self.text(), self.cursor());
-        self.history.record(snap);
+    fn push_op(&mut self, op: EditOp) {
+        self.redo_stack.clear();
+        if op.time_s > 0.0 && op.deleted.is_empty() && op.inserted.chars().count() == 1 {
+            let is_boundary = op.inserted.chars().all(char::is_whitespace);
+            if !is_boundary {
+                if let Some(last) = self.undo_stack.last_mut() {
+                    if last.time_s > 0.0
+                        && last.deleted.is_empty()
+                        && !last.inserted.is_empty()
+                        && !last.inserted.chars().any(char::is_whitespace)
+                        && op.pos == last.pos + last.inserted.len()
+                        && (op.time_s - last.time_s).abs() <= COALESCE_WINDOW_S
+                    {
+                        last.inserted.push_str(&op.inserted);
+                        last.cursor_after = op.cursor_after;
+                        last.time_s = op.time_s;
+                        return;
+                    }
+                }
+            }
+        }
+        if self.undo_stack.len() >= MAX_UNDO_OPS {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(op);
     }
 
     fn ensure_gap(&mut self, needed: usize) {
@@ -279,10 +396,26 @@ impl TextEditState {
         }
     }
 
+    fn apply_raw_edit(&mut self, pos: usize, delete_len: usize, insert: &str) {
+        self.move_gap_to(pos);
+        if delete_len > 0 {
+            let safe_del = delete_len.min(self.buf.len() - self.gap_end);
+            self.gap_end += safe_del;
+        }
+        if !insert.is_empty() {
+            self.ensure_gap(insert.len());
+            self.buf[self.gap_start..self.gap_start + insert.len()]
+                .copy_from_slice(insert.as_bytes());
+            self.gap_start += insert.len();
+        }
+    }
+
     /// Moves the cursor to `byte_offset` (snapped to a valid UTF-8 boundary) and clears selection.
     pub fn set_cursor(&mut self, byte_offset: usize) {
         self.selection_anchor = None;
+        self.preferred_x = None;
         self.move_gap_to(byte_offset);
+        self.mark_activity();
     }
 
     /// Extends or starts selection from the current anchor to `byte_offset`.
@@ -294,6 +427,7 @@ impl TextEditState {
         if self.selection_anchor == Some(self.cursor()) {
             self.selection_anchor = None;
         }
+        self.mark_activity();
     }
 
     /// Returns the sorted `(start, end)` byte selection range if non-empty.
@@ -321,18 +455,75 @@ impl TextEditState {
             self.selection_anchor = Some(0);
             self.move_gap_to(len);
         }
+        self.preferred_x = None;
+        self.mark_activity();
     }
 
-    fn delete_selection_internal(&mut self) -> bool {
-        let Some((start, end)) = self.selection_range() else {
-            self.selection_anchor = None;
-            return false;
+    /// Selects the word (or contiguous non-word run) surrounding `byte_offset`.
+    pub fn select_word_at(&mut self, byte_offset: usize) {
+        let full = self.text();
+        if full.is_empty() {
+            return;
+        }
+        let pos = floor_char_boundary(&full, byte_offset.min(full.len()));
+        let probe_ch = full[pos..]
+            .chars()
+            .next()
+            .or_else(|| full[..pos].chars().next_back());
+        let Some(ch) = probe_ch else {
+            return;
         };
+        let target_word = is_word_char(ch);
+        let mut start = pos;
+        for (i, c) in full[..pos].char_indices().rev() {
+            if is_word_char(c) == target_word && c != '\n' {
+                start = i;
+            } else {
+                break;
+            }
+        }
+        let mut end = pos;
+        for (rel, c) in full[pos..].char_indices() {
+            if is_word_char(c) == target_word && c != '\n' {
+                end = pos + rel + c.len_utf8();
+            } else {
+                break;
+            }
+        }
+        if end > start {
+            self.selection_anchor = Some(start);
+            self.move_gap_to(end);
+        } else {
+            self.selection_anchor = None;
+            self.move_gap_to(pos);
+        }
+        self.preferred_x = None;
+        self.mark_activity();
+    }
+
+    /// Selects the entire `\n`-delimited line surrounding `byte_offset`.
+    pub fn select_line_at(&mut self, byte_offset: usize) {
+        let full = self.text();
+        if full.is_empty() {
+            return;
+        }
+        let pos = floor_char_boundary(&full, byte_offset.min(full.len()));
+        let start = full[..pos].rfind('\n').map_or(0, |i| i + 1);
+        let end = full[pos..].find('\n').map_or(full.len(), |rel| pos + rel);
+        self.selection_anchor = Some(start);
+        self.move_gap_to(end);
+        self.preferred_x = None;
+        self.mark_activity();
+    }
+
+    fn delete_selection_internal(&mut self) -> Option<(usize, String)> {
+        let (start, end) = self.selection_range()?;
+        let deleted = self.selected_text().unwrap_or_default();
         self.move_gap_to(start);
         let del_len = end - start;
         self.gap_end = (self.gap_end + del_len).min(self.buf.len());
         self.selection_anchor = None;
-        true
+        Some((start, deleted))
     }
 
     /// Inserts UTF-8 text at the cursor, replacing any active selection.
@@ -340,47 +531,103 @@ impl TextEditState {
         if s.is_empty() && self.selection_range().is_none() {
             return;
         }
-        self.record_history();
-        self.delete_selection_internal();
+        let cursor_before = self.cursor();
+        let (pos, deleted) = match self.delete_selection_internal() {
+            Some((start, del)) => (start, del),
+            None => (cursor_before, String::new()),
+        };
         if !s.is_empty() {
             self.ensure_gap(s.len());
             self.buf[self.gap_start..self.gap_start + s.len()].copy_from_slice(s.as_bytes());
             self.gap_start += s.len();
         }
+        let cursor_after = self.cursor();
+        self.push_op(EditOp {
+            pos,
+            deleted,
+            inserted: String::from(s),
+            cursor_before,
+            cursor_after,
+            time_s: self.edit_clock_s,
+        });
+        self.preferred_x = None;
+        self.mark_activity();
     }
 
     /// Deletes the active selection, or the grapheme cluster immediately before the cursor.
     pub fn backspace(&mut self) {
-        if self.selection_range().is_some() {
-            self.record_history();
-            self.delete_selection_internal();
+        let cursor_before = self.cursor();
+        if let Some((pos, deleted)) = self.delete_selection_internal() {
+            let cursor_after = self.cursor();
+            self.push_op(EditOp {
+                pos,
+                deleted,
+                inserted: String::new(),
+                cursor_before,
+                cursor_after,
+                time_s: self.edit_clock_s,
+            });
+            self.preferred_x = None;
+            self.mark_activity();
             return;
         }
         if self.gap_start == 0 {
             return;
         }
-        self.record_history();
         let prev_start = prev_grapheme_start(self.left_str());
+        let deleted = String::from(&self.left_str()[prev_start..]);
         self.gap_start = prev_start;
+        self.push_op(EditOp {
+            pos: prev_start,
+            deleted,
+            inserted: String::new(),
+            cursor_before,
+            cursor_after: self.gap_start,
+            time_s: self.edit_clock_s,
+        });
+        self.preferred_x = None;
+        self.mark_activity();
     }
 
     /// Deletes the active selection, or the grapheme cluster immediately after the cursor.
     pub fn delete_forward(&mut self) {
-        if self.selection_range().is_some() {
-            self.record_history();
-            self.delete_selection_internal();
+        let cursor_before = self.cursor();
+        if let Some((pos, deleted)) = self.delete_selection_internal() {
+            let cursor_after = self.cursor();
+            self.push_op(EditOp {
+                pos,
+                deleted,
+                inserted: String::new(),
+                cursor_before,
+                cursor_after,
+                time_s: self.edit_clock_s,
+            });
+            self.preferred_x = None;
+            self.mark_activity();
             return;
         }
         if self.gap_end >= self.buf.len() {
             return;
         }
-        self.record_history();
         let next_len = next_grapheme_end(self.right_str());
+        let deleted = String::from(&self.right_str()[..next_len]);
         self.gap_end = (self.gap_end + next_len).min(self.buf.len());
+        self.push_op(EditOp {
+            pos: self.gap_start,
+            deleted,
+            inserted: String::new(),
+            cursor_before,
+            cursor_after: self.gap_start,
+            time_s: self.edit_clock_s,
+        });
+        self.preferred_x = None;
+        self.mark_activity();
     }
 
     /// Moves the cursor left by one grapheme cluster, optionally extending selection.
     pub fn move_left(&mut self, extend_selection: bool) {
+        self.preferred_x = None;
+        self.mark_activity();
         if extend_selection && self.selection_anchor.is_none() {
             self.selection_anchor = Some(self.cursor());
         } else if !extend_selection {
@@ -397,6 +644,8 @@ impl TextEditState {
 
     /// Moves the cursor right by one grapheme cluster, optionally extending selection.
     pub fn move_right(&mut self, extend_selection: bool) {
+        self.preferred_x = None;
+        self.mark_activity();
         if extend_selection && self.selection_anchor.is_none() {
             self.selection_anchor = Some(self.cursor());
         } else if !extend_selection {
@@ -414,6 +663,8 @@ impl TextEditState {
 
     /// Moves the cursor to the start of the buffer.
     pub fn move_home(&mut self, extend_selection: bool) {
+        self.preferred_x = None;
+        self.mark_activity();
         if extend_selection && self.selection_anchor.is_none() {
             self.selection_anchor = Some(self.cursor());
         } else if !extend_selection {
@@ -424,6 +675,8 @@ impl TextEditState {
 
     /// Moves the cursor to the end of the buffer.
     pub fn move_end(&mut self, extend_selection: bool) {
+        self.preferred_x = None;
+        self.mark_activity();
         if extend_selection && self.selection_anchor.is_none() {
             self.selection_anchor = Some(self.cursor());
         } else if !extend_selection {
@@ -433,8 +686,40 @@ impl TextEditState {
         self.move_gap_to(len);
     }
 
+    /// Moves the cursor to the start of the current `\n`-delimited line.
+    pub fn move_line_home(&mut self, extend_selection: bool) {
+        self.preferred_x = None;
+        self.mark_activity();
+        if extend_selection && self.selection_anchor.is_none() {
+            self.selection_anchor = Some(self.cursor());
+        } else if !extend_selection {
+            self.selection_anchor = None;
+        }
+        let line_start = self.left_str().rfind('\n').map_or(0, |i| i + 1);
+        self.move_gap_to(line_start);
+    }
+
+    /// Moves the cursor to the end of the current `\n`-delimited line.
+    pub fn move_line_end(&mut self, extend_selection: bool) {
+        self.preferred_x = None;
+        self.mark_activity();
+        if extend_selection && self.selection_anchor.is_none() {
+            self.selection_anchor = Some(self.cursor());
+        } else if !extend_selection {
+            self.selection_anchor = None;
+        }
+        let rel = self
+            .right_str()
+            .find('\n')
+            .unwrap_or(self.right_str().len());
+        let target = self.gap_start + rel;
+        self.move_gap_to(target);
+    }
+
     /// Moves the cursor left by one word boundary, optionally extending selection.
     pub fn move_word_left(&mut self, extend_selection: bool) {
+        self.preferred_x = None;
+        self.mark_activity();
         if extend_selection && self.selection_anchor.is_none() {
             self.selection_anchor = Some(self.cursor());
         } else if !extend_selection {
@@ -446,6 +731,8 @@ impl TextEditState {
 
     /// Moves the cursor right by one word boundary, optionally extending selection.
     pub fn move_word_right(&mut self, extend_selection: bool) {
+        self.preferred_x = None;
+        self.mark_activity();
         if extend_selection && self.selection_anchor.is_none() {
             self.selection_anchor = Some(self.cursor());
         } else if !extend_selection {
@@ -465,8 +752,20 @@ impl TextEditState {
         if self.gap_start == 0 {
             return;
         }
-        self.record_history();
-        self.gap_start = prev_word_start(self.left_str());
+        let cursor_before = self.cursor();
+        let target = prev_word_start(self.left_str());
+        let deleted = String::from(&self.left_str()[target..]);
+        self.gap_start = target;
+        self.push_op(EditOp {
+            pos: target,
+            deleted,
+            inserted: String::new(),
+            cursor_before,
+            cursor_after: self.gap_start,
+            time_s: self.edit_clock_s,
+        });
+        self.preferred_x = None;
+        self.mark_activity();
     }
 
     /// Deletes the active selection or the word immediately after the cursor.
@@ -478,13 +777,25 @@ impl TextEditState {
         if self.gap_end >= self.buf.len() {
             return;
         }
-        self.record_history();
+        let cursor_before = self.cursor();
         let adv = next_word_end(self.right_str());
+        let deleted = String::from(&self.right_str()[..adv]);
         self.gap_end = (self.gap_end + adv).min(self.buf.len());
+        self.push_op(EditOp {
+            pos: self.gap_start,
+            deleted,
+            inserted: String::new(),
+            cursor_before,
+            cursor_after: self.gap_start,
+            time_s: self.edit_clock_s,
+        });
+        self.preferred_x = None;
+        self.mark_activity();
     }
 
     /// Moves the cursor up one `\n`-delimited line while preserving column offset.
     pub fn move_up(&mut self, extend_selection: bool) {
+        self.mark_activity();
         if extend_selection && self.selection_anchor.is_none() {
             self.selection_anchor = Some(self.cursor());
         } else if !extend_selection {
@@ -509,6 +820,7 @@ impl TextEditState {
 
     /// Moves the cursor down one `\n`-delimited line while preserving column offset.
     pub fn move_down(&mut self, extend_selection: bool) {
+        self.mark_activity();
         if extend_selection && self.selection_anchor.is_none() {
             self.selection_anchor = Some(self.cursor());
         } else if !extend_selection {
@@ -537,36 +849,34 @@ impl TextEditState {
         self.move_gap_to(target);
     }
 
-    /// Undoes the last edit. Returns `true` if state changed.
+    /// Undoes the last edit operation. Returns `true` if state changed.
     pub fn undo(&mut self) -> bool {
-        let cur = (self.text(), self.cursor());
-        let Some((prev_text, prev_cur)) = self.history.undo(cur) else {
+        let Some(op) = self.undo_stack.pop() else {
             return false;
         };
-        self.apply_snapshot(&prev_text, prev_cur);
-        true
-    }
-
-    /// Re-applies the last undone edit. Returns `true` if state changed.
-    pub fn redo(&mut self) -> bool {
-        let cur = (self.text(), self.cursor());
-        let Some((next_text, next_cur)) = self.history.redo(cur) else {
-            return false;
-        };
-        self.apply_snapshot(&next_text, next_cur);
-        true
-    }
-
-    fn apply_snapshot(&mut self, s: &str, cursor: usize) {
-        self.buf.clear();
-        let cap = s.len().checked_add(64).unwrap_or(s.len());
-        self.buf.resize(cap, 0);
-        self.buf[..s.len()].copy_from_slice(s.as_bytes());
-        self.gap_start = s.len();
-        self.gap_end = cap;
+        self.apply_raw_edit(op.pos, op.inserted.len(), &op.deleted);
         self.selection_anchor = None;
         self.ime_preedit = None;
-        self.move_gap_to(cursor);
+        self.preferred_x = None;
+        self.move_gap_to(op.cursor_before);
+        self.redo_stack.push(op);
+        self.mark_activity();
+        true
+    }
+
+    /// Re-applies the last undone edit operation. Returns `true` if state changed.
+    pub fn redo(&mut self) -> bool {
+        let Some(op) = self.redo_stack.pop() else {
+            return false;
+        };
+        self.apply_raw_edit(op.pos, op.deleted.len(), &op.inserted);
+        self.selection_anchor = None;
+        self.ime_preedit = None;
+        self.preferred_x = None;
+        self.move_gap_to(op.cursor_after);
+        self.undo_stack.push(op);
+        self.mark_activity();
+        true
     }
 
     /// Returns selected text without mutating the buffer.
@@ -576,10 +886,20 @@ impl TextEditState {
 
     /// Cuts and returns selected text.
     pub fn cut_selection(&mut self) -> Option<String> {
-        let selected = self.selected_text()?;
-        self.record_history();
-        self.delete_selection_internal();
-        Some(selected)
+        let cursor_before = self.cursor();
+        let (pos, deleted) = self.delete_selection_internal()?;
+        let cursor_after = self.cursor();
+        self.push_op(EditOp {
+            pos,
+            deleted: deleted.clone(),
+            inserted: String::new(),
+            cursor_before,
+            cursor_after,
+            time_s: self.edit_clock_s,
+        });
+        self.preferred_x = None;
+        self.mark_activity();
+        Some(deleted)
     }
 
     /// Pastes `text` at the cursor, replacing any active selection.
@@ -594,6 +914,7 @@ impl TextEditState {
         } else {
             self.ime_preedit = Some(preedit);
         }
+        self.mark_activity();
     }
 
     /// Clears active IME preedit text.
@@ -658,13 +979,28 @@ mod tests {
         ed.backspace();
         assert_eq!(ed.text(), "xy");
 
-        // Selection cut/copy/paste.
-        ed.set_text("hello world");
-        ed.move_home(false);
-        for _ in 0..5 {
-            ed.move_right(true);
+        // Regional indicator flag pair deletion as a single grapheme.
+        ed.set_text("a\u{1F1FA}\u{1F1F8}b");
+        ed.move_left(false);
+        ed.backspace();
+        assert_eq!(ed.text(), "ab");
+
+        // Coalesced word typing undo when edit clock advances smoothly.
+        let mut coalesced = TextEditState::new();
+        for (i, ch) in ["h", "e", "l", "l", "o"].iter().enumerate() {
+            coalesced.set_clock_s(1.0 + i as f64 * 0.08);
+            coalesced.insert_str(ch);
         }
-        assert_eq!(ed.copy_selection().as_deref(), Some("hello"));
+        assert_eq!(coalesced.text(), "hello");
+        assert!(coalesced.undo());
+        assert_eq!(coalesced.text(), "");
+        assert!(coalesced.redo());
+        assert_eq!(coalesced.text(), "hello");
+
+        // Selection cut/copy/paste & word selection.
+        ed.set_text("hello world");
+        ed.select_word_at(2);
+        assert_eq!(ed.selected_text().as_deref(), Some("hello"));
         let cut = ed.cut_selection().expect("cut");
         assert_eq!(cut, "hello");
         assert_eq!(ed.text(), " world");
@@ -678,8 +1014,12 @@ mod tests {
         assert_eq!(ed.ime_preedit(), None);
         assert!(ed.text().contains("你好"));
 
-        // Word navigation/deletion & multiline Up/Down.
+        // Word navigation/deletion, line Home/End, & multiline Up/Down.
         let mut ml = TextEditState::with_text("alpha beta\ngamma delta");
+        ml.move_line_home(false);
+        assert_eq!(ml.cursor(), 11);
+        ml.move_line_end(false);
+        assert_eq!(ml.cursor(), 22);
         ml.move_up(false);
         assert_eq!(ml.cursor(), 10);
         ml.move_word_left(false);

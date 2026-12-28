@@ -1,37 +1,476 @@
+pub use lumenic_md::SyntaxPalette;
+use lumenic_md::{
+    highlight_code_spans, highlight_code_spans_with_palette, parse_inline_markdown,
+    parse_markdown_blocks, prepend_line_numbers, MarkdownBlock,
+};
+
 use super::*;
+use crate::ui::context::BoxStyle;
+
+/// Configure-before-build monospace code block card with optional syntax highlighting,
+/// custom syntax palette, line numbers, and copy-to-clipboard header.
+pub struct CodeBlock<'a> {
+    code: &'a str,
+    lang: Option<&'a str>,
+    line_numbers: bool,
+    copyable: bool,
+    palette: Option<SyntaxPalette>,
+    copy_btn_style: Option<BoxStyle>,
+}
+
+impl<'a> CodeBlock<'a> {
+    /// Creates a plain monospace code block.
+    pub fn new(code: &'a str) -> Self {
+        Self {
+            code,
+            lang: None,
+            line_numbers: false,
+            copyable: false,
+            palette: None,
+            copy_btn_style: None,
+        }
+    }
+
+    /// Enables syntax highlighting for `lang` (e.g. `"rust"`, `"js"`, `"json"`, `"glsl"`, `"python"`, `"toml"`, `"sh"`).
+    pub fn lang(mut self, lang: &'a str) -> Self {
+        self.lang = if lang.is_empty() { None } else { Some(lang) };
+        self
+    }
+
+    /// Alias for [`Self::lang`]: enables syntax highlighting for `lang`.
+    pub fn highlight(self, lang: &'a str) -> Self {
+        self.lang(lang)
+    }
+
+    /// Prepends aligned line numbers (` 1 | ...`) when `true`.
+    pub fn line_numbers(mut self, enabled: bool) -> Self {
+        self.line_numbers = enabled;
+        self
+    }
+
+    /// Adds a header bar with language tag and a one-click `Copy` button when `true`.
+    pub fn copyable(mut self, enabled: bool) -> Self {
+        self.copyable = enabled;
+        self
+    }
+
+    /// Overrides the syntax highlighting color palette.
+    pub fn palette(mut self, palette: SyntaxPalette) -> Self {
+        self.palette = Some(palette);
+        self
+    }
+
+    /// Applies a custom [`BoxStyle`] to the header `Copy` button when [`Self::copyable`] is enabled.
+    pub fn copy_btn_style(mut self, style: BoxStyle) -> Self {
+        self.copy_btn_style = Some(style);
+        self
+    }
+
+    /// Emits this code block into `ui`.
+    pub fn show(self, ui: &mut UiContext) -> StyleBuilder<'_> {
+        let theme = ui.theme;
+        let bg = theme.surface_alt;
+        let bd = theme.border;
+        let r = theme.radius;
+        let fg = theme.text;
+        let lang_norm = self.lang.map(str::to_ascii_lowercase);
+        let code = self.code;
+        let with_lines = self.line_numbers;
+        let copyable = self.copyable;
+        let palette = self.palette;
+        let copy_btn_style = self.copy_btn_style;
+
+        ui.col(|ui| {
+            if copyable {
+                let copy_id = ui.ids.id("__code_copy__");
+                let now = ui.elapsed_time_s();
+                let copied_at = ui.code_copy_feedback.get(&copy_id).copied();
+                let show_copied = copied_at.is_some_and(|t| now - t < 1.5);
+                if let Some(t) = copied_at {
+                    let rem = 1.5 - (now - t);
+                    if rem > 0.0 {
+                        ui.request_wake_in(rem);
+                    }
+                }
+                let lang_label = lang_norm.as_deref().unwrap_or("code");
+                let copy_label = if show_copied { "Copied!" } else { "Copy" };
+                let copy_fg = if show_copied {
+                    theme.primary
+                } else {
+                    copy_btn_style
+                        .as_ref()
+                        .and_then(|s| s.fg)
+                        .unwrap_or(theme.text)
+                };
+                ui.row(|ui| {
+                    ui.txt(lang_label)
+                        .mono()
+                        .sz(11.0)
+                        .fg(theme.text_muted)
+                        .grow(1.0);
+                    let mut copy_btn = ui
+                        .btn_with("__code_copy__", |ui| {
+                            ui.txt(copy_label).sz(11.0).fg(copy_fg);
+                        })
+                        .px(8.0)
+                        .py(2.0)
+                        .bg(theme.background)
+                        .hover_bg(theme.surface)
+                        .bd(1.0, theme.border)
+                        .r(4.0);
+                    if let Some(ref st) = copy_btn_style {
+                        copy_btn = copy_btn.apply(st);
+                    }
+                    let clicked = copy_btn.clicked();
+                    if clicked {
+                        crate::os::clipboard::set_text(code);
+                        ui.code_copy_feedback.insert(copy_id, now);
+                        ui.request_wake_in(1.5);
+                    }
+                })
+                .gap(8.0)
+                .align_center()
+                .pb(4.0)
+                .bd_bottom(1.0, theme.border);
+            }
+
+            if lang_norm.is_none() && !with_lines {
+                let plain_fg = palette.map_or(fg, |p| p.text);
+                ui.txt(code)
+                    .mono()
+                    .sz(13.0)
+                    .fg(plain_fg)
+                    .wrap()
+                    .selectable();
+            } else {
+                let base_spans = if let Some(ref l) = lang_norm {
+                    if let Some(pal) = palette {
+                        highlight_code_spans_with_palette(code, l, pal)
+                    } else {
+                        highlight_code_spans(l, code, &theme)
+                    }
+                } else {
+                    let plain_fg = palette.map_or(fg, |p| p.text);
+                    vec![OwnedSpan {
+                        kind: SpanKind::Mono,
+                        text: String::from(code),
+                        link_id: None,
+                        color: Some(plain_fg),
+                    }]
+                };
+                let final_spans = if with_lines {
+                    prepend_line_numbers(base_spans, theme.text_muted)
+                } else {
+                    base_spans
+                };
+                ui.rich_owned(final_spans)
+                    .mono()
+                    .sz(13.0)
+                    .wrap()
+                    .selectable();
+            }
+        })
+        .gap(6.0)
+        .p(10.0)
+        .bg(bg)
+        .bd(1.0, bd)
+        .r(r)
+    }
+}
+
+impl crate::ui::context::Widget for CodeBlock<'_> {
+    type Response<'u> = StyleBuilder<'u>;
+    fn show<'u>(self, ui: &'u mut UiContext) -> Self::Response<'u> {
+        CodeBlock::show(self, ui)
+    }
+}
+
+/// Visual styling overrides for [`Markdown`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MarkdownStyle {
+    /// Font sizes `[h1, h2, h3]` in logical points (defaults to `[28.0, 22.0, 17.5]`).
+    pub heading_sizes: Option<[f32; 3]>,
+    /// Left border accent color for block quotes (defaults to `theme.primary`).
+    pub quote_border_color: Option<Color>,
+    /// Background fill color for block quotes (defaults to translucent `theme.surface_alt`).
+    pub quote_bg: Option<Color>,
+    /// Background fill color for table header rows (defaults to `theme.surface_alt`).
+    pub table_header_bg: Option<Color>,
+    /// Border and row divider color for tables (defaults to `theme.border`).
+    pub table_border: Option<Color>,
+    /// Horizontal and vertical padding `[px, py]` in logical points for table rows (defaults to `[6.0, 6.0]`).
+    pub table_cell_pad: Option<[f32; 2]>,
+    /// Background fill color override for fenced code blocks (defaults to `theme.surface_alt`).
+    pub code_bg: Option<Color>,
+    /// Optional syntax highlighting palette applied to fenced code blocks.
+    pub syntax: Option<SyntaxPalette>,
+}
+
+impl MarkdownStyle {
+    /// Creates a default [`MarkdownStyle`] inheriting values from the active [`Theme`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Overrides the `[h1, h2, h3]` heading font sizes in logical points.
+    pub fn heading_sizes(mut self, sizes: [f32; 3]) -> Self {
+        self.heading_sizes = Some([sizes[0].max(8.0), sizes[1].max(8.0), sizes[2].max(8.0)]);
+        self
+    }
+
+    /// Overrides the block quote left accent border color.
+    pub fn quote_border_color(mut self, color: Color) -> Self {
+        self.quote_border_color = Some(color);
+        self
+    }
+
+    /// Overrides the block quote background fill color.
+    pub fn quote_bg(mut self, color: Color) -> Self {
+        self.quote_bg = Some(color);
+        self
+    }
+
+    /// Overrides the table header row background color.
+    pub fn table_header_bg(mut self, color: Color) -> Self {
+        self.table_header_bg = Some(color);
+        self
+    }
+
+    /// Overrides the table border and row separator color.
+    pub fn table_border(mut self, color: Color) -> Self {
+        self.table_border = Some(color);
+        self
+    }
+
+    /// Overrides the table row horizontal and vertical padding `[px, py]` in logical points.
+    pub fn table_cell_pad(mut self, px: f32, py: f32) -> Self {
+        self.table_cell_pad = Some([px.max(0.0), py.max(0.0)]);
+        self
+    }
+
+    /// Overrides the fenced code block background fill color.
+    pub fn code_bg(mut self, color: Color) -> Self {
+        self.code_bg = Some(color);
+        self
+    }
+
+    /// Overrides the syntax highlighting palette used for fenced code blocks.
+    pub fn syntax(mut self, palette: SyntaxPalette) -> Self {
+        self.syntax = Some(palette);
+        self
+    }
+}
+
+/// Configure-before-build Markdown document renderer supporting headings, nested lists,
+/// pipe tables, fenced code blocks, block quotes, dividers, and inline spans.
+pub struct Markdown<'a> {
+    source: &'a str,
+    style: MarkdownStyle,
+}
+
+impl<'a> Markdown<'a> {
+    /// Creates a Markdown renderer for `source`.
+    pub fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            style: MarkdownStyle::default(),
+        }
+    }
+
+    /// Applies visual styling overrides via [`MarkdownStyle`].
+    pub fn style(mut self, mut style: MarkdownStyle) -> Self {
+        if style.syntax.is_none() {
+            style.syntax = self.style.syntax;
+        }
+        self.style = style;
+        self
+    }
+
+    /// Sets the syntax highlighting palette used for fenced code blocks inside this document.
+    pub fn syntax(mut self, palette: SyntaxPalette) -> Self {
+        self.style.syntax = Some(palette);
+        self
+    }
+
+    /// Emits this Markdown document into `ui` and returns its root container [`StyleBuilder`].
+    pub fn show(self, ui: &mut UiContext) -> StyleBuilder<'_> {
+        render_markdown(ui, self.source, &self.style).0
+    }
+
+    /// Emits this Markdown document into `ui` and returns a [`crate::ui::context::RichResponse`]
+    /// exposing `.clicked_link()` and `.open_clicked_url(app)`.
+    pub fn show_rich(self, ui: &mut UiContext) -> crate::ui::context::RichResponse<'_> {
+        let (builder, clicked_link) = render_markdown(ui, self.source, &self.style);
+        builder.into_rich_response(clicked_link)
+    }
+}
+
+impl crate::ui::context::Widget for Markdown<'_> {
+    type Response<'u> = StyleBuilder<'u>;
+    fn show<'u>(self, ui: &'u mut UiContext) -> Self::Response<'u> {
+        Markdown::show(self, ui)
+    }
+}
+
+fn render_markdown<'u>(
+    ui: &'u mut UiContext,
+    src: &str,
+    style: &MarkdownStyle,
+) -> (StyleBuilder<'u>, Option<String>) {
+    let primary = ui.theme.primary;
+    let muted = ui.theme.text_muted;
+    let surface_alt = ui.theme.surface_alt;
+    let border = ui.theme.border;
+
+    let heading_sizes = style.heading_sizes.unwrap_or([28.0, 22.0, 17.5]);
+    let quote_border = style.quote_border_color.unwrap_or(primary);
+    let quote_bg =
+        style
+            .quote_bg
+            .unwrap_or(Color::rgba(surface_alt.r, surface_alt.g, surface_alt.b, 90));
+    let table_header_bg = style.table_header_bg.unwrap_or(surface_alt);
+    let table_border = style.table_border.unwrap_or(border);
+    let table_row_border = Color::rgba(
+        table_border.r,
+        table_border.g,
+        table_border.b,
+        80u8.min(table_border.a),
+    );
+    let table_cell_pad = style.table_cell_pad.unwrap_or([6.0, 6.0]);
+    let code_bg = style.code_bg;
+    let syntax = style.syntax;
+
+    let blocks = parse_markdown_blocks(src);
+    let mut clicked_link: Option<String> = None;
+
+    let builder = ui
+        .col(|ui| {
+            for block in blocks {
+                match block {
+                    MarkdownBlock::Heading { level: 1, text } => {
+                        ui.txt(&text).sz(heading_sizes[0]).bold().wrap();
+                    }
+                    MarkdownBlock::Heading { level: 2, text } => {
+                        ui.txt(&text).sz(heading_sizes[1]).semibold().wrap();
+                    }
+                    MarkdownBlock::Heading { text, .. } => {
+                        ui.txt(&text).sz(heading_sizes[2]).semibold().wrap();
+                    }
+                    MarkdownBlock::CodeBlock { lang, code } => {
+                        let mut cb = CodeBlock::new(&code);
+                        if let Some(ref l) = lang {
+                            cb = cb.lang(l);
+                        }
+                        if let Some(pal) = syntax {
+                            cb = cb.palette(pal);
+                        }
+                        let mut b = cb.show(ui);
+                        if let Some(cbg) = code_bg {
+                            b = b.bg(cbg);
+                        }
+                        let _ = b;
+                    }
+                    MarkdownBlock::Divider => {
+                        ui.divider();
+                    }
+                    MarkdownBlock::BlockQuote(spans) => {
+                        ui.col(|ui| {
+                            let r = ui.rich_owned(spans).wrap().fg(muted);
+                            if clicked_link.is_none() {
+                                clicked_link = r.clicked_link().map(String::from);
+                            }
+                        })
+                        .pl(12.0)
+                        .py(4.0)
+                        .bd_left(3.0, quote_border)
+                        .bg(quote_bg);
+                    }
+                    MarkdownBlock::BulletItem { indent, spans } => {
+                        ui.row(|ui| {
+                            ui.txt("•").fg(muted);
+                            let r = ui.rich_owned(spans).wrap();
+                            if clicked_link.is_none() {
+                                clicked_link = r.clicked_link().map(String::from);
+                            }
+                        })
+                        .pl(indent as f32 * 14.0)
+                        .gap(6.0);
+                    }
+                    MarkdownBlock::OrderedItem {
+                        prefix,
+                        indent,
+                        spans,
+                    } => {
+                        ui.row(|ui| {
+                            ui.txt(&prefix).fg(muted);
+                            let r = ui.rich_owned(spans).wrap();
+                            if clicked_link.is_none() {
+                                clicked_link = r.clicked_link().map(String::from);
+                            }
+                        })
+                        .pl(indent as f32 * 14.0)
+                        .gap(6.0);
+                    }
+                    MarkdownBlock::Table { headers, rows } => {
+                        let col_count = headers.len().max(1);
+                        ui.col(|ui| {
+                            ui.row(|ui| {
+                                for spans in headers {
+                                    let r = ui.rich_owned(spans).semibold().wrap().grow(1.0);
+                                    if clicked_link.is_none() {
+                                        clicked_link = r.clicked_link().map(String::from);
+                                    }
+                                }
+                            })
+                            .px(table_cell_pad[0])
+                            .py(table_cell_pad[1])
+                            .gap(8.0)
+                            .bg(table_header_bg)
+                            .bd_bottom(1.0, table_border);
+                            for row in rows {
+                                ui.row(|ui| {
+                                    for ci in 0..col_count {
+                                        let spans = row.get(ci).cloned().unwrap_or_default();
+                                        let r = ui.rich_owned(spans).wrap().grow(1.0);
+                                        if clicked_link.is_none() {
+                                            clicked_link = r.clicked_link().map(String::from);
+                                        }
+                                    }
+                                })
+                                .px(table_cell_pad[0])
+                                .py(table_cell_pad[1])
+                                .gap(8.0)
+                                .bd_bottom(1.0, table_row_border);
+                            }
+                        })
+                        .bd(1.0, table_border)
+                        .r(6.0)
+                        .clip();
+                    }
+                    MarkdownBlock::Paragraph(spans) => {
+                        let r = ui.rich_owned(spans).wrap();
+                        if clicked_link.is_none() {
+                            clicked_link = r.clicked_link().map(String::from);
+                        }
+                    }
+                }
+            }
+        })
+        .gap(6.0);
+    (builder, clicked_link)
+}
 
 impl UiContext {
     /// Multi-line preformatted monospace code block card with selectable text.
     ///
-    /// # Applicable Modifiers
-    /// - `.highlight(lang)` (syntax highlighting, e.g. `"rust"`, `"json"`, `"glsl"`, `"toml"`)
-    /// - `.line_numbers()` (render gutter line numbers)
-    /// - `.copyable()` (add copy-to-clipboard button)
-    /// - `.mono()`, `.sz(pt)`, `.selection_bg(color)`, `.bg(color)`, `.bd(w, color)`, `.r(radius)`, `.p(pad)`
+    /// For syntax highlighting, line numbers, or a copy button, use [`CodeBlock::new`].
     pub fn code_block(&mut self, code: &str) -> StyleBuilder<'_> {
-        let bg = self.theme.surface_alt;
-        let bd = self.theme.border;
-        let r = self.theme.radius;
-        let fg = self.theme.text;
-        let card = self
-            .col(|ui| {
-                ui.txt(code).mono().sz(13.0).fg(fg).wrap().selectable();
-            })
-            .gap(6.0)
-            .p(10.0)
-            .bg(bg)
-            .bd(1.0, bd)
-            .r(r);
-        let card_id = card.ui.nodes[card.node_idx].id;
-        card.ui
-            .code_blocks
-            .insert(card_id, (String::from(code), None, false));
-        card
+        CodeBlock::new(code).show(self)
     }
 
     /// Syntax-highlighted multi-line monospace code block card for `lang`.
     pub fn code_block_highlighted(&mut self, lang: &str, code: &str) -> StyleBuilder<'_> {
-        self.code_block(code).highlight(lang)
+        CodeBlock::new(code).lang(lang).show(self)
     }
 
     /// Document H1 heading (`28pt` bold, wrapped).
@@ -65,651 +504,149 @@ impl UiContext {
         .gap(4.0)
     }
 
-    /// Lightweight Markdown block renderer (`#`/`##`/`###`, `-`/`*`/`1.` lists, ```` ```lang ```` code blocks, `>` quotes, `---`, and inline spans).
-    pub fn markdown(&mut self, src: &str) -> StyleBuilder<'_> {
-        let primary = self.theme.primary;
-        let muted = self.theme.text_muted;
-        let surface_alt = self.theme.surface_alt;
-        self.col(|ui| {
-            let lines: Vec<&str> = src.lines().collect();
-            let mut i = 0usize;
-            while i < lines.len() {
-                let raw = lines[i];
-                let trimmed = raw.trim();
-                if trimmed.is_empty() {
-                    i += 1;
-                    continue;
-                }
-                if let Some(rest) = trimmed.strip_prefix("```") {
-                    let lang = rest.trim();
-                    let mut code_lines = Vec::new();
-                    i += 1;
-                    while i < lines.len() && !lines[i].trim_start().starts_with("```") {
-                        code_lines.push(lines[i]);
-                        i += 1;
-                    }
-                    if i < lines.len() {
-                        i += 1;
-                    }
-                    let joined = code_lines.join("\n");
-                    if lang.is_empty() {
-                        ui.code_block(&joined);
-                    } else {
-                        ui.code_block_highlighted(lang, &joined);
-                    }
-                    continue;
-                }
-                if trimmed == "---" || trimmed == "***" || trimmed == "___" {
-                    ui.divider();
-                    i += 1;
-                    continue;
-                }
-                if let Some(h) = trimmed.strip_prefix("### ") {
-                    ui.h3(h.trim());
-                    i += 1;
-                    continue;
-                }
-                if let Some(h) = trimmed.strip_prefix("## ") {
-                    ui.h2(h.trim());
-                    i += 1;
-                    continue;
-                }
-                if let Some(h) = trimmed.strip_prefix("# ") {
-                    ui.h1(h.trim());
-                    i += 1;
-                    continue;
-                }
-                if let Some(q) = trimmed.strip_prefix("> ") {
-                    let spans = parse_inline_markdown(q.trim());
-                    ui.col(|ui| {
-                        ui.rich_owned(spans).wrap().fg(muted);
-                    })
-                    .pl(12.0)
-                    .py(4.0)
-                    .bd_left(3.0, primary)
-                    .bg(Color::rgba(
-                        surface_alt.r,
-                        surface_alt.g,
-                        surface_alt.b,
-                        90,
-                    ));
-                    i += 1;
-                    continue;
-                }
-                if let Some(item) = trimmed
-                    .strip_prefix("- ")
-                    .or_else(|| trimmed.strip_prefix("* "))
-                {
-                    let spans = parse_inline_markdown(item.trim());
-                    ui.row(|ui| {
-                        ui.txt("•").fg(muted);
-                        ui.rich_owned(spans).wrap();
-                    })
-                    .gap(6.0);
-                    i += 1;
-                    continue;
-                }
-                if let Some((num_prefix, item)) = parse_ordered_list_line(trimmed) {
-                    let spans = parse_inline_markdown(item);
-                    ui.row(|ui| {
-                        ui.txt(num_prefix).fg(muted);
-                        ui.rich_owned(spans).wrap();
-                    })
-                    .gap(6.0);
-                    i += 1;
-                    continue;
-                }
-
-                let mut para_lines = vec![trimmed];
-                i += 1;
-                while i < lines.len() {
-                    let next = lines[i].trim();
-                    if next.is_empty()
-                        || next.starts_with('#')
-                        || next.starts_with("```")
-                        || next.starts_with("> ")
-                        || next.starts_with("- ")
-                        || next.starts_with("* ")
-                        || next == "---"
-                        || next == "***"
-                        || parse_ordered_list_line(next).is_some()
-                    {
-                        break;
-                    }
-                    para_lines.push(next);
-                    i += 1;
-                }
-                let para = para_lines.join(" ");
-                let spans = parse_inline_markdown(&para);
-                ui.rich_owned(spans).wrap();
-            }
-        })
-        .gap(6.0)
+    /// Lightweight Markdown block renderer (`#`/`##`/`###`, nested `-`/`*`/`1.` lists, pipe tables,
+    /// ```` ```lang ```` code blocks, `>` quotes, `---`, and inline spans including `**bold**`,
+    /// `*italic*`, `~~strike~~`, `` `code` ``, `[link](id)`, and backslash escapes).
+    ///
+    /// For custom heading sizes, table/quote colors, or syntax palette overrides, configure via
+    /// [`Markdown::new`].
+    ///
+    /// Returns a [`crate::RichResponse`] so callers can inspect `.clicked_link()` or `.open_clicked_url(app)`.
+    pub fn markdown(&mut self, src: &str) -> crate::ui::context::RichResponse<'_> {
+        Markdown::new(src).show_rich(self)
     }
 }
 
-impl StyleBuilder<'_> {
-    /// Applies syntax highlighting (`rust`, `js`/`ts`, `json`, `glsl`/`wgsl`, `python`, `toml`, `sh`) to a `code_block`.
-    pub fn highlight(self, lang: &str) -> Self {
-        let card_id = self.ui.nodes[self.node_idx].id;
-        if let Some(entry) = self.ui.code_blocks.get_mut(&card_id) {
-            entry.1 = Some(lang.to_ascii_lowercase());
-            rebuild_code_block_leaf(self.ui, self.node_idx, card_id);
-        }
-        self
-    }
+#[cfg(test)]
+mod tests {
+    use super::{CodeBlock, Markdown, MarkdownStyle, SyntaxPalette};
+    use crate::ui::context::{BoxStyle, UiContext};
+    use crate::ui::draw::DrawCmd;
+    use crate::ui::types::Color;
 
-    /// Prepends aligned line numbers (` 1 | ...`) to a `code_block` card.
-    pub fn line_numbers(self) -> Self {
-        let card_id = self.ui.nodes[self.node_idx].id;
-        if let Some(entry) = self.ui.code_blocks.get_mut(&card_id) {
-            entry.2 = true;
-            rebuild_code_block_leaf(self.ui, self.node_idx, card_id);
-        }
-        self
-    }
-
-    /// Adds a header bar with a one-click `Copy` button to a `code_block` card.
-    pub fn copyable(self) -> Self {
-        let card_id = self.ui.nodes[self.node_idx].id;
-        let Some((raw_code, lang, _)) = self.ui.code_blocks.get(&card_id).cloned() else {
-            return self;
+    #[test]
+    fn code_block_palette_and_copy_btn_style_overrides() {
+        let mut ui = UiContext::new();
+        let pal = SyntaxPalette {
+            keyword: Color::from_hex(0xE11D48),
+            string: Color::from_hex(0x16A34A),
+            comment: Color::from_hex(0x64748B),
+            number: Color::from_hex(0xD97706),
+            ty: Color::from_hex(0x0284C7),
+            text: Color::from_hex(0xF8FAFC),
         };
+        let copy_bg = Color::from_hex(0x1E293B);
+        let copy_fg = Color::from_hex(0x38BDF8);
 
-        self.ui.ids.push_u64(card_id.0);
-        let header_id = self.ui.ids.id("__code_header__");
-        let lang_id = self.ui.ids.id("__code_lang__");
-        let copy_id = self.ui.ids.id("__code_copy__");
-        self.ui.ids.pop_id();
-        let _ = self.ui.ids.register_interactive(copy_id);
+        ui.begin_frame(480.0, 260.0, 1.0);
+        ui.add(
+            CodeBlock::new("fn main() { let x = 7; }")
+                .lang("rust")
+                .copyable(true)
+                .palette(pal)
+                .copy_btn_style(BoxStyle::new().bg(copy_bg).fg(copy_fg)),
+        );
+        ui.end_frame();
 
-        if self.ui.clicked_id == Some(copy_id) || self.ui.activated_id == Some(copy_id) {
-            crate::os::clipboard::set_text(&raw_code);
-        }
-
-        let theme = self.ui.theme;
-        let is_hovered = self.ui.hovered_id == Some(copy_id);
-        let is_pressed = self.ui.pressed_id == Some(copy_id);
-        let mut copy_node = LayoutNode::new_leaf(copy_id, Role::Button, String::from("Copy"));
-        copy_node.text = Some(String::from("Copy"));
-        copy_node.focusable = true;
-        copy_node.hit_testable = true;
-        copy_node.style = Style {
-            pad_l: 8.0,
-            pad_r: 8.0,
-            pad_t: 2.0,
-            pad_b: 2.0,
-            font_size: Some(11.0),
-            fg: Some(theme.text),
-            bg: Some(if is_pressed || is_hovered {
-                theme.surface
-            } else {
-                theme.background
-            }),
-            border_width: 1.0,
-            border_color: theme.border,
-            radius: 4.0,
-            ..Style::default()
-        };
-        let copy_idx = self.ui.alloc_node(copy_node, false);
-
-        let lang_label = lang.unwrap_or_else(|| String::from("code"));
-        let mut lang_node = LayoutNode::new_leaf(lang_id, Role::Label, lang_label.clone());
-        lang_node.text = Some(lang_label);
-        lang_node.style = Style {
-            font_size: Some(11.0),
-            mono: true,
-            grow: 1.0,
-            fg: Some(theme.text_muted),
-            ..Style::default()
-        };
-        let lang_idx = self.ui.alloc_node(lang_node, false);
-
-        let mut header_node =
-            LayoutNode::new_leaf(header_id, Role::Container, String::from("CodeHeader"));
-        header_node.kind = AxisKind::Row;
-        header_node.children = vec![lang_idx, copy_idx];
-        header_node.style = Style {
-            gap: 8.0,
-            align: Some(Align::Center),
-            border_sides: Some([0.0, 0.0, 0.0, 1.0]),
-            border_sides_color: theme.border,
-            pad_b: 4.0,
-            ..Style::default()
-        };
-        let header_idx = self.ui.alloc_node(header_node, false);
-        self.ui.nodes[self.node_idx].children.insert(0, header_idx);
-        self
-    }
-}
-
-fn rebuild_code_block_leaf(ui: &mut UiContext, card_idx: usize, card_id: crate::sys::id::WidgetId) {
-    let Some((raw_code, lang, with_line_numbers)) = ui.code_blocks.get(&card_id).cloned() else {
-        return;
-    };
-    let Some(&leaf_idx) = ui.nodes[card_idx]
-        .children
-        .iter()
-        .rev()
-        .find(|&&cid| ui.nodes[cid].role == Role::Label)
-    else {
-        return;
-    };
-    let theme = ui.theme;
-    let base_spans = if let Some(ref l) = lang {
-        highlight_code_spans(l, &raw_code, &theme)
-    } else {
-        vec![OwnedSpan {
-            kind: SpanKind::Mono,
-            text: raw_code,
-            link_id: None,
-            color: Some(theme.text),
-        }]
-    };
-    let final_spans = if with_line_numbers {
-        prepend_line_numbers(base_spans, theme.text_muted)
-    } else {
-        base_spans
-    };
-    ui.nodes[leaf_idx].text = None;
-    ui.nodes[leaf_idx].rich_spans = Some(final_spans);
-}
-
-fn prepend_line_numbers(spans: Vec<OwnedSpan>, gutter_col: Color) -> Vec<OwnedSpan> {
-    let total_lines = spans
-        .iter()
-        .map(|s| s.text.bytes().filter(|&b| b == b'\n').count())
-        .sum::<usize>()
-        + 1;
-    let digits = total_lines.to_string().len().max(2);
-    let mut out = Vec::with_capacity(spans.len() + total_lines);
-    let mut line_no = 1usize;
-    let push_num = |out: &mut Vec<OwnedSpan>, n: usize| {
-        out.push(OwnedSpan {
-            kind: SpanKind::Mono,
-            text: format!("{n:>digits$} | "),
-            link_id: None,
-            color: Some(gutter_col),
+        let has_kw = ui.draw_list().base_cmds.iter().any(|cmd| match cmd {
+            DrawCmd::RichText { spans, .. } => spans
+                .iter()
+                .any(|s| s.text == "fn" && s.color == Some(pal.keyword)),
+            _ => false,
         });
-    };
-    push_num(&mut out, line_no);
-    for sp in spans {
-        let mut start = 0usize;
-        for (idx, b) in sp.text.bytes().enumerate() {
-            if b == b'\n' {
-                out.push(OwnedSpan {
-                    kind: sp.kind,
-                    text: String::from(&sp.text[start..=idx]),
-                    link_id: None,
-                    color: sp.color,
-                });
-                line_no += 1;
-                push_num(&mut out, line_no);
-                start = idx + 1;
-            }
-        }
-        if start < sp.text.len() {
-            out.push(OwnedSpan {
-                kind: sp.kind,
-                text: String::from(&sp.text[start..]),
-                link_id: None,
-                color: sp.color,
-            });
-        }
-    }
-    out
-}
+        assert!(has_kw, "expected custom keyword palette color in CodeBlock");
 
-struct SyntaxPalette {
-    keyword: Color,
-    string: Color,
-    comment: Color,
-    number: Color,
-    ty: Color,
-    text: Color,
-}
-
-impl SyntaxPalette {
-    fn from_theme(t: &Theme) -> Self {
-        if t.is_dark {
-            Self {
-                keyword: Color::from_hex(0xC084FC),
-                string: Color::from_hex(0x4ADE80),
-                comment: t.text_muted,
-                number: Color::from_hex(0xFBBF24),
-                ty: Color::from_hex(0x38BDF8),
-                text: t.text,
-            }
-        } else {
-            Self {
-                keyword: Color::from_hex(0x7C3AED),
-                string: Color::from_hex(0x15803D),
-                comment: t.text_muted,
-                number: Color::from_hex(0xB45309),
-                ty: Color::from_hex(0x0369A1),
-                text: t.text,
-            }
-        }
-    }
-}
-
-fn is_lang_keyword(lang: &str, word: &str) -> bool {
-    match lang {
-        "rust" | "rs" => matches!(
-            word,
-            "fn" | "let"
-                | "mut"
-                | "pub"
-                | "struct"
-                | "enum"
-                | "impl"
-                | "trait"
-                | "for"
-                | "while"
-                | "loop"
-                | "if"
-                | "else"
-                | "match"
-                | "return"
-                | "use"
-                | "mod"
-                | "crate"
-                | "self"
-                | "Self"
-                | "const"
-                | "static"
-                | "where"
-                | "async"
-                | "await"
-                | "true"
-                | "false"
-        ),
-        "js" | "javascript" | "ts" | "typescript" => matches!(
-            word,
-            "function"
-                | "const"
-                | "let"
-                | "var"
-                | "return"
-                | "if"
-                | "else"
-                | "for"
-                | "while"
-                | "import"
-                | "export"
-                | "from"
-                | "async"
-                | "await"
-                | "class"
-                | "interface"
-                | "type"
-                | "new"
-                | "true"
-                | "false"
-                | "null"
-                | "undefined"
-        ),
-        "py" | "python" => matches!(
-            word,
-            "def"
-                | "class"
-                | "return"
-                | "if"
-                | "elif"
-                | "else"
-                | "for"
-                | "while"
-                | "in"
-                | "import"
-                | "from"
-                | "as"
-                | "with"
-                | "try"
-                | "except"
-                | "async"
-                | "await"
-                | "True"
-                | "False"
-                | "None"
-        ),
-        "glsl" | "wgsl" => matches!(
-            word,
-            "void"
-                | "vec2"
-                | "vec3"
-                | "vec4"
-                | "mat3"
-                | "mat4"
-                | "float"
-                | "int"
-                | "uint"
-                | "bool"
-                | "uniform"
-                | "layout"
-                | "in"
-                | "out"
-                | "if"
-                | "else"
-                | "for"
-                | "return"
-                | "fn"
-                | "let"
-                | "var"
-                | "struct"
-        ),
-        "json" => matches!(word, "true" | "false" | "null"),
-        "toml" => matches!(word, "true" | "false"),
-        "sh" | "bash" | "shell" | "ps1" | "powershell" => matches!(
-            word,
-            "if" | "then" | "else" | "fi" | "for" | "do" | "done" | "export" | "echo" | "exit"
-        ),
-        _ => matches!(
-            word,
-            "fn" | "let" | "const" | "if" | "else" | "for" | "while" | "return" | "true" | "false"
-        ),
-    }
-}
-
-fn highlight_code_spans(lang: &str, code: &str, theme: &Theme) -> Vec<OwnedSpan> {
-    let pal = SyntaxPalette::from_theme(theme);
-    let hash_comments = matches!(
-        lang,
-        "py" | "python" | "toml" | "sh" | "bash" | "shell" | "ps1" | "powershell"
-    );
-    let slash_comments = !matches!(lang, "json" | "toml" | "py" | "python");
-    let bytes = code.as_bytes();
-    let mut out: Vec<OwnedSpan> = Vec::new();
-    let push_tok = |out: &mut Vec<OwnedSpan>, text: &str, color: Color| {
-        if text.is_empty() {
-            return;
-        }
-        if let Some(last) = out.last_mut() {
-            if last.color == Some(color) {
-                last.text.push_str(text);
-                return;
-            }
-        }
-        out.push(OwnedSpan {
-            kind: SpanKind::Mono,
-            text: String::from(text),
-            link_id: None,
-            color: Some(color),
+        let has_copy_bg = ui.draw_list().base_cmds.iter().any(|cmd| match cmd {
+            DrawCmd::Rect { bg, .. } => *bg == copy_bg,
+            _ => false,
         });
-    };
+        assert!(has_copy_bg, "expected copy_btn_style bg color in CodeBlock");
 
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if slash_comments && i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
-            let start = i;
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            push_tok(&mut out, &code[start..i], pal.comment);
-            continue;
-        }
-        if slash_comments && i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            let start = i;
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(bytes.len());
-            push_tok(&mut out, &code[start..i], pal.comment);
-            continue;
-        }
-        if hash_comments && bytes[i] == b'#' {
-            let start = i;
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            push_tok(&mut out, &code[start..i], pal.comment);
-            continue;
-        }
-        if bytes[i] == b'"' || bytes[i] == b'\'' {
-            let quote = bytes[i];
-            let start = i;
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 2;
-                    continue;
-                }
-                let b = bytes[i];
-                i += 1;
-                if b == quote || b == b'\n' {
-                    break;
-                }
-            }
-            push_tok(&mut out, &code[start..i], pal.string);
-            continue;
-        }
-        if bytes[i].is_ascii_digit() {
-            let start = i;
-            while i < bytes.len()
-                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_')
-            {
-                i += 1;
-            }
-            push_tok(&mut out, &code[start..i], pal.number);
-            continue;
-        }
-        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
-            let start = i;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                i += 1;
-            }
-            let word = &code[start..i];
-            let col = if is_lang_keyword(lang, word) {
-                pal.keyword
-            } else if word.chars().next().is_some_and(char::is_uppercase) {
-                pal.ty
-            } else {
-                pal.text
-            };
-            push_tok(&mut out, word, col);
-            continue;
-        }
-        let ch_len = code[i..].chars().next().map_or(1, char::len_utf8);
-        push_tok(&mut out, &code[i..i + ch_len], pal.text);
-        i += ch_len;
-    }
-    out
-}
-
-fn parse_ordered_list_line(trimmed: &str) -> Option<(&str, &str)> {
-    let dot = trimmed.find(". ")?;
-    if dot == 0 || dot > 4 || !trimmed[..dot].bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    Some((&trimmed[..=dot], trimmed[dot + 2..].trim()))
-}
-
-fn parse_inline_markdown(input: &str) -> Vec<OwnedSpan> {
-    let mut out: Vec<OwnedSpan> = Vec::new();
-    let mut plain = String::new();
-    let flush_plain = |out: &mut Vec<OwnedSpan>, plain: &mut String| {
-        if !plain.is_empty() {
-            out.push(OwnedSpan {
-                kind: SpanKind::Text,
-                text: core::mem::take(plain),
-                link_id: None,
-                color: None,
-            });
-        }
-    };
-
-    let bytes = input.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'`' {
-            if let Some(rel_end) = input[i + 1..].find('`') {
-                flush_plain(&mut out, &mut plain);
-                out.push(OwnedSpan {
-                    kind: SpanKind::Code,
-                    text: String::from(&input[i + 1..i + 1 + rel_end]),
-                    link_id: None,
-                    color: None,
-                });
-                i += 1 + rel_end + 1;
-                continue;
-            }
-        }
-        if bytes[i..].starts_with(b"**") {
-            if let Some(rel_end) = input[i + 2..].find("**") {
-                flush_plain(&mut out, &mut plain);
-                out.push(OwnedSpan {
-                    kind: SpanKind::Bold,
-                    text: String::from(&input[i + 2..i + 2 + rel_end]),
-                    link_id: None,
-                    color: None,
-                });
-                i += 2 + rel_end + 2;
-                continue;
-            }
-        }
-        if bytes[i] == b'*' {
-            if let Some(rel_end) = input[i + 1..].find('*') {
-                if rel_end > 0 {
-                    flush_plain(&mut out, &mut plain);
-                    out.push(OwnedSpan {
-                        kind: SpanKind::Italic,
-                        text: String::from(&input[i + 1..i + 1 + rel_end]),
-                        link_id: None,
-                        color: None,
-                    });
-                    i += 1 + rel_end + 1;
-                    continue;
-                }
-            }
-        }
-        if bytes[i] == b'[' {
-            if let Some(close_br) = input[i + 1..].find("](") {
-                let after = i + 1 + close_br + 2;
-                if let Some(close_par) = input[after..].find(')') {
-                    flush_plain(&mut out, &mut plain);
-                    out.push(OwnedSpan {
-                        kind: SpanKind::Link,
-                        text: String::from(&input[i + 1..i + 1 + close_br]),
-                        link_id: Some(String::from(&input[after..after + close_par])),
-                        color: None,
-                    });
-                    i = after + close_par + 1;
-                    continue;
-                }
-            }
-        }
-        let ch = input[i..].chars().next().unwrap_or('\0');
-        plain.push(ch);
-        i += ch.len_utf8();
-    }
-    flush_plain(&mut out, &mut plain);
-    if out.is_empty() {
-        out.push(OwnedSpan {
-            kind: SpanKind::Text,
-            text: String::new(),
-            link_id: None,
-            color: None,
+        let has_copy_fg = ui.draw_list().base_cmds.iter().any(|cmd| match cmd {
+            DrawCmd::Text { text, color, .. } => text == "Copy" && *color == copy_fg,
+            _ => false,
         });
+        assert!(
+            has_copy_fg,
+            "expected copy_btn_style fg color on Copy label"
+        );
     }
-    out
+
+    #[test]
+    fn markdown_widget_applies_style_and_syntax_overrides() {
+        let mut ui = UiContext::new();
+        let pal = SyntaxPalette {
+            keyword: Color::from_hex(0xFF00AA),
+            ..SyntaxPalette::dark_default()
+        };
+        let quote_bg = Color::from_hex(0x1A2233);
+        let quote_bd = Color::from_hex(0x33DD88);
+        let tbl_hdr_bg = Color::from_hex(0x223344);
+        let tbl_bd = Color::from_hex(0x556677);
+        let code_bg = Color::from_hex(0x10141C);
+
+        let style = MarkdownStyle::new()
+            .heading_sizes([34.0, 26.0, 20.0])
+            .quote_border_color(quote_bd)
+            .quote_bg(quote_bg)
+            .table_header_bg(tbl_hdr_bg)
+            .table_border(tbl_bd)
+            .table_cell_pad(10.0, 8.0)
+            .code_bg(code_bg);
+
+        let doc = "# Title\n\n> Quoted\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```rust\nlet v = 1;\n```";
+        ui.begin_frame(520.0, 480.0, 1.0);
+        ui.add(Markdown::new(doc).style(style).syntax(pal));
+        ui.end_frame();
+
+        let has_h1 = ui.draw_list().base_cmds.iter().any(|cmd| match cmd {
+            DrawCmd::Text { text, size, .. } => text == "Title" && (*size - 34.0).abs() < 0.1,
+            _ => false,
+        });
+        assert!(has_h1, "expected custom h1 size 34.0");
+
+        let has_quote_bg = ui
+            .draw_list()
+            .base_cmds
+            .iter()
+            .any(|cmd| matches!(cmd, DrawCmd::Rect { bg, .. } if *bg == quote_bg));
+        let has_quote_bd = ui.draw_list().base_cmds.iter().any(|cmd| {
+            matches!(cmd, DrawCmd::Rect { rect, bg, .. } if *bg == quote_bd && (rect.w - 3.0).abs() < 0.1)
+        });
+        assert!(
+            has_quote_bg && has_quote_bd,
+            "expected custom blockquote bg and 3px left border color"
+        );
+
+        let has_tbl_hdr_bg = ui
+            .draw_list()
+            .base_cmds
+            .iter()
+            .any(|cmd| matches!(cmd, DrawCmd::Rect { bg, .. } if *bg == tbl_hdr_bg));
+        let has_tbl_bd = ui.draw_list().base_cmds.iter().any(
+            |cmd| matches!(cmd, DrawCmd::Rect { border_color, .. } if *border_color == tbl_bd),
+        );
+        assert!(
+            has_tbl_hdr_bg && has_tbl_bd,
+            "expected custom table header bg and border"
+        );
+
+        let has_code_bg = ui.draw_list().base_cmds.iter().any(|cmd| match cmd {
+            DrawCmd::Rect { bg, .. } => *bg == code_bg,
+            _ => false,
+        });
+        assert!(has_code_bg, "expected custom markdown code_bg");
+
+        let has_kw = ui.draw_list().base_cmds.iter().any(|cmd| match cmd {
+            DrawCmd::RichText { spans, .. } => spans
+                .iter()
+                .any(|s| s.text == "let" && s.color == Some(pal.keyword)),
+            _ => false,
+        });
+        assert!(has_kw, "expected custom syntax keyword color in Markdown");
+
+        // Verify MarkdownStyle::syntax setter also works directly.
+        let style_with_syn = MarkdownStyle::new().syntax(pal);
+        assert_eq!(style_with_syn.syntax, Some(pal));
+    }
 }

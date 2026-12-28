@@ -554,6 +554,52 @@ impl SdfBatch {
                         }
                     }
                 }
+                DrawCmd::Segments {
+                    rect,
+                    segments,
+                    normalized,
+                } => {
+                    if cull_enabled {
+                        let visible = active_visible_clip(&clip_stack, viewport_logical);
+                        let bounds =
+                            Rect::new(rect.x - 4.0, rect.y - 4.0, rect.w + 8.0, rect.h + 8.0);
+                        if !rects_overlap(bounds, visible) {
+                            continue;
+                        }
+                    }
+                    let min_dim = rect.w.min(rect.h).max(1.0);
+                    for seg in segments {
+                        let (x0, y0, x1, y1, width_l) = if *normalized {
+                            (
+                                (rect.x + seg.p0[0] * rect.w) * scale,
+                                (rect.y + seg.p0[1] * rect.h) * scale,
+                                (rect.x + seg.p1[0] * rect.w) * scale,
+                                (rect.y + seg.p1[1] * rect.h) * scale,
+                                (seg.width * min_dim).max(1.2),
+                            )
+                        } else {
+                            (
+                                (rect.x + seg.p0[0]) * scale,
+                                (rect.y + seg.p0[1]) * scale,
+                                (rect.x + seg.p1[0]) * scale,
+                                (rect.y + seg.p1[1]) * scale,
+                                seg.width,
+                            )
+                        };
+                        let half_thick = (width_l * scale * 0.5).max(0.65);
+                        let bx = x0.min(x1) - half_thick;
+                        let by = y0.min(y1) - half_thick;
+                        let bw = (x0.max(x1) - x0.min(x1)) + half_thick * 2.0;
+                        let bh = (y0.max(y1) - y0.min(y1)) + half_thick * 2.0;
+                        self.instances.push(SdfInstance {
+                            rect: [bx, by, bw, bh],
+                            uv_rect: [x0, y0, x1, y1],
+                            bg_color: seg.color.to_normalized_f32(),
+                            radii_and_border: [half_thick, 0.0, 0.0, 4.0],
+                            ..SdfInstance::default()
+                        });
+                    }
+                }
                 DrawCmd::Text {
                     rect, transform, ..
                 }

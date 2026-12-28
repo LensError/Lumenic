@@ -1,5 +1,5 @@
-use crate::sys::id::WidgetId;
-use crate::ui::types::Rect;
+use crate::id::WidgetId;
+use crate::types::Rect;
 
 const MAX_SUBSTEP_DT: f32 = 0.004;
 
@@ -152,7 +152,7 @@ pub struct RippleEffect {
 #[cfg(test)]
 mod tests {
     use super::{FlipState, SpringState, TweenState};
-    use crate::ui::types::Rect;
+    use crate::types::Rect;
 
     #[test]
     fn spring_preserves_velocity_on_reversal_and_settles() {

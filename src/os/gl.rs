@@ -2240,10 +2240,16 @@ impl GlBackend {
                     };
                     self.ctx.active_texture(glow::TEXTURE2);
                     self.ctx.bind_texture(glow::TEXTURE_2D, Some(gl_tex));
-                    self.ctx
-                        .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, min_mode);
-                    self.ctx
-                        .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, mag_mode);
+                    self.ctx.tex_parameter_i32(
+                        glow::TEXTURE_2D,
+                        glow::TEXTURE_MIN_FILTER,
+                        min_mode,
+                    );
+                    self.ctx.tex_parameter_i32(
+                        glow::TEXTURE_2D,
+                        glow::TEXTURE_MAG_FILTER,
+                        mag_mode,
+                    );
                     if let Some(p) = &self.pipeline {
                         self.ctx
                             .uniform_1_i32(p.sdf_uniforms.has_user_tex.as_ref(), 1);

@@ -6,7 +6,7 @@ use cosmic_text::{
     SwashCache, SwashContent, Weight, Wrap,
 };
 
-use crate::ui::context::TextMeasure;
+use crate::ui::context::{GlyphMetric, LineMetric, TextLayoutSnapshot, TextMeasure};
 use crate::ui::draw::{OwnedSpan, SpanKind};
 use crate::ui::types::{Color, Rect, TextAlign};
 
@@ -287,10 +287,8 @@ impl GlyphAtlas {
                                 if first_actual.is_none() {
                                     first_actual = Some(actual_name.clone());
                                 }
-                                self.font_aliases.insert(
-                                    actual_name.to_ascii_lowercase(),
-                                    actual_name.clone(),
-                                );
+                                self.font_aliases
+                                    .insert(actual_name.to_ascii_lowercase(), actual_name.clone());
                             }
                         }
                         if !alias.is_empty() {
@@ -711,7 +709,7 @@ impl GlyphAtlas {
             }
         }
         match kind {
-            SpanKind::Text | SpanKind::Link => base,
+            SpanKind::Text | SpanKind::Link | SpanKind::Strikethrough => base,
             SpanKind::Bold => base.weight(Weight::BOLD),
             SpanKind::Italic => {
                 if has_italic_face {
@@ -836,8 +834,7 @@ impl GlyphAtlas {
                 b.set_text(&candidate, attrs, Shaping::Advanced);
                 b.shape_until_scroll(true);
             }
-            if Self::measure_buffer(&self.scratch_buf, font_size, tracking, lh_mult)[0]
-                <= max_width
+            if Self::measure_buffer(&self.scratch_buf, font_size, tracking, lh_mult)[0] <= max_width
             {
                 best = cut;
                 lo = mid + 1;
@@ -1250,60 +1247,72 @@ impl GlyphAtlas {
                 let mut span_x0 = 0.0_f32;
                 let mut span_x1 = 0.0_f32;
 
-                let flush_span_decor = |idx_opt: Option<usize>,
-                                        x0: f32,
-                                        x1: f32,
-                                        out: &mut ShapedTextOutput| {
-                    let Some(si) = idx_opt else {
-                        return;
+                let flush_span_decor =
+                    |idx_opt: Option<usize>, x0: f32, x1: f32, out: &mut ShapedTextOutput| {
+                        let Some(si) = idx_opt else {
+                            return;
+                        };
+                        let Some(sp) = spans.get(si) else {
+                            return;
+                        };
+                        let w = (x1 - x0).max(0.0);
+                        if w <= 0.0 {
+                            return;
+                        }
+                        match sp.kind {
+                            SpanKind::Code => {
+                                out.bg_rects.push(RichDecorationRect {
+                                    phys_rect: [
+                                        x0 - 2.0 * scale,
+                                        line_top_px,
+                                        w + 4.0 * scale,
+                                        line_h_px,
+                                    ],
+                                    color: code_bg,
+                                    radius: 4.0 * scale,
+                                });
+                            }
+                            SpanKind::Mention => {
+                                out.bg_rects.push(RichDecorationRect {
+                                    phys_rect: [
+                                        x0 - 2.0 * scale,
+                                        line_top_px,
+                                        w + 4.0 * scale,
+                                        line_h_px,
+                                    ],
+                                    color: mention_bg,
+                                    radius: 4.0 * scale,
+                                });
+                            }
+                            SpanKind::Link => {
+                                out.fg_rects.push(RichDecorationRect {
+                                    phys_rect: [
+                                        x0,
+                                        origin_y_px + line_y_px + (2.0 * scale).round(),
+                                        w,
+                                        (1.0 * scale).max(1.0),
+                                    ],
+                                    color: link_color,
+                                    radius: 0.0,
+                                });
+                            }
+                            SpanKind::Strikethrough => {
+                                let strike_col = sp.color.unwrap_or(default_color);
+                                out.fg_rects.push(RichDecorationRect {
+                                    phys_rect: [
+                                        x0,
+                                        origin_y_px + line_y_px
+                                            - (font_size * scale * 0.28).round(),
+                                        w,
+                                        (1.25 * scale).max(1.0),
+                                    ],
+                                    color: strike_col,
+                                    radius: 0.0,
+                                });
+                            }
+                            _ => {}
+                        }
                     };
-                    let Some(sp) = spans.get(si) else {
-                        return;
-                    };
-                    let w = (x1 - x0).max(0.0);
-                    if w <= 0.0 {
-                        return;
-                    }
-                    match sp.kind {
-                        SpanKind::Code => {
-                            out.bg_rects.push(RichDecorationRect {
-                                phys_rect: [
-                                    x0 - 2.0 * scale,
-                                    line_top_px,
-                                    w + 4.0 * scale,
-                                    line_h_px,
-                                ],
-                                color: code_bg,
-                                radius: 4.0 * scale,
-                            });
-                        }
-                        SpanKind::Mention => {
-                            out.bg_rects.push(RichDecorationRect {
-                                phys_rect: [
-                                    x0 - 2.0 * scale,
-                                    line_top_px,
-                                    w + 4.0 * scale,
-                                    line_h_px,
-                                ],
-                                color: mention_bg,
-                                radius: 4.0 * scale,
-                            });
-                        }
-                        SpanKind::Link => {
-                            out.fg_rects.push(RichDecorationRect {
-                                phys_rect: [
-                                    x0,
-                                    origin_y_px + line_y_px + (2.0 * scale).round(),
-                                    w,
-                                    (1.0 * scale).max(1.0),
-                                ],
-                                color: link_color,
-                                radius: 0.0,
-                            });
-                        }
-                        _ => {}
-                    }
-                };
 
                 for (gi, glyph) in run.glyphs.iter().enumerate() {
                     let t_off = (gi as f32 * track_px).round();
@@ -1663,6 +1672,128 @@ impl TextMeasure for GlyphAtlas {
         self.scratch_buf = buf;
         out
     }
+
+    fn layout_plain_snapshot(
+        &mut self,
+        text: &str,
+        rect: Rect,
+        font_size: f32,
+        weight: u16,
+        mono: bool,
+        font_family: Option<&str>,
+        wrap: bool,
+        align: TextAlign,
+        tracking: f32,
+        line_height: f32,
+    ) -> TextLayoutSnapshot {
+        self.sync_registered_fonts();
+        let lh_mult = if line_height.is_finite() && line_height > 0.0 {
+            line_height
+        } else {
+            1.35
+        };
+        let track_px = if tracking.is_finite() {
+            tracking * font_size
+        } else {
+            0.0
+        };
+        let line_h_px = (font_size * lh_mult).max(1.0);
+        let metrics = Metrics::new(font_size.max(1.0), line_h_px);
+        let resolved_family = self.effective_family_owned(font_family, mono);
+        let effective_weight =
+            self.resolve_weight_for_family(resolved_family.as_deref(), mono, weight);
+        let mut attrs = Attrs::new().weight(Weight(effective_weight));
+        if let Some(ref fam) = resolved_family {
+            attrs = attrs.family(Family::Name(fam.as_str()));
+        } else if mono {
+            attrs = attrs.family(Family::Monospace);
+        }
+
+        let mut line_starts = Vec::new();
+        line_starts.push(0usize);
+        for (idx, b) in text.bytes().enumerate() {
+            if b == b'\n' {
+                line_starts.push(idx + 1);
+            }
+        }
+
+        let mut buf = core::mem::replace(&mut self.scratch_buf, Buffer::new_empty(metrics));
+        buf.set_metrics(&mut self.font_system, metrics);
+        {
+            let mut b = buf.borrow_with(&mut self.font_system);
+            b.set_wrap(if wrap { Wrap::WordOrGlyph } else { Wrap::None });
+            let max_w = if wrap && rect.w > 0.0 {
+                Some(rect.w + 1.0)
+            } else {
+                None
+            };
+            b.set_size(max_w, None);
+            b.set_text(text, attrs, Shaping::Advanced);
+            b.shape_until_scroll(true);
+        }
+
+        let mut lines = Vec::new();
+        let mut total_w = 0.0_f32;
+        let mut total_h = 0.0_f32;
+        for run in buf.layout_runs() {
+            let base = line_starts.get(run.line_i).copied().unwrap_or(text.len());
+            let extra_track = if run.glyphs.len() > 1 {
+                (run.glyphs.len() - 1) as f32 * track_px
+            } else {
+                0.0
+            };
+            let line_w = (run.line_w + extra_track).max(0.0);
+            let align_x = match align {
+                TextAlign::Left => 0.0,
+                TextAlign::Center => (rect.w - line_w).max(0.0) * 0.5,
+                TextAlign::Right => (rect.w - line_w).max(0.0),
+            };
+            let mut glyphs = Vec::with_capacity(run.glyphs.len());
+            for (gi, g) in run.glyphs.iter().enumerate() {
+                let t_off = gi as f32 * track_px;
+                glyphs.push(GlyphMetric {
+                    start: (base + g.start).min(text.len()),
+                    end: (base + g.end).min(text.len()),
+                    x: g.x + t_off,
+                    w: g.w.max(0.0),
+                });
+            }
+            let start_byte = glyphs.first().map_or(base.min(text.len()), |g| g.start);
+            let end_byte = glyphs.last().map_or(base.min(text.len()), |g| g.end);
+            let lh = run.line_height.max(line_h_px);
+            total_w = total_w.max(line_w);
+            total_h = total_h.max(run.line_top + lh);
+            lines.push(LineMetric {
+                top: run.line_top,
+                height: lh,
+                width: line_w,
+                align_x,
+                start_byte,
+                end_byte,
+                glyphs,
+            });
+        }
+        if lines.is_empty() {
+            lines.push(LineMetric {
+                top: 0.0,
+                height: line_h_px,
+                width: 0.0,
+                align_x: 0.0,
+                start_byte: 0,
+                end_byte: 0,
+                glyphs: Vec::new(),
+            });
+            total_h = line_h_px;
+        }
+        self.scratch_buf = buf;
+        TextLayoutSnapshot {
+            text_rect: rect,
+            total_w,
+            total_h,
+            line_height: line_h_px,
+            lines,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1879,7 +2010,13 @@ mod tests {
     #[test]
     fn semibold_ellipsis_matches_measure_without_truncating_on_missing_weight() {
         let mut atlas = GlyphAtlas::new_with_system_fonts();
-        for sample in ["Joe", "LensError", "Doughnut Princess", "Players", "Toolbox"] {
+        for sample in [
+            "Joe",
+            "LensError",
+            "Doughnut Princess",
+            "Players",
+            "Toolbox",
+        ] {
             for sz in [11.5_f32, 12.5_f32] {
                 for weight in [400u16, 500u16, 600u16] {
                     let measured = atlas.measure_plain_formatted(
@@ -2127,8 +2264,9 @@ mod tests {
         let mut atlas = GlyphAtlas::new_fallback_only();
         for sample in ["4", "A", "+"] {
             for sz in [10.0_f32, 13.5_f32] {
-                let measured =
-                    atlas.measure_plain_formatted(sample, sz, 600, false, None, 0.0, 1.35, None, false, false);
+                let measured = atlas.measure_plain_formatted(
+                    sample, sz, 600, false, None, 0.0, 1.35, None, false, false,
+                );
                 let shaped = atlas.shape_plain_formatted_to_quads(
                     sample,
                     Rect::new(0.0, 0.0, measured[0], measured[1]),

@@ -799,10 +799,21 @@ fn role_name(role: Role) -> &'static str {
         Role::Container => "Container",
         Role::Button => "Button",
         Role::Toggle => "Toggle",
+        Role::Checkbox => "Checkbox",
+        Role::Radio => "Radio",
         Role::Slider => "Slider",
         Role::TextInput => "TextInput",
         Role::Dropdown => "Dropdown",
         Role::Modal => "Modal",
+        Role::TabList => "TabList",
+        Role::Tab => "Tab",
+        Role::Tree => "Tree",
+        Role::TreeItem => "TreeItem",
+        Role::Menu => "Menu",
+        Role::MenuItem => "MenuItem",
+        Role::Tooltip => "Tooltip",
+        Role::ProgressBar => "ProgressBar",
+        Role::ScrollArea => "ScrollArea",
         Role::SplitDivider => "SplitDivider",
         Role::Divider => "Divider",
         Role::Label => "Label",
@@ -878,7 +889,9 @@ where
 
     // Run a second pass so `prev_rects`-backed widgets (`Canvas2D::size()`, `vlist_dynamic`)
     // and newly created `App` texture dimensions resolve in single-shot headless snapshots.
+    // Springs are snapped to their targets so slide-in overlays appear at rest.
     ui.set_texture_sizes(app.texture_sizes());
+    ui.settle_animations();
     ui.begin_frame(logical_w, logical_h, scale);
     update(&mut ui, &mut app);
     ui.end_frame_with(&mut atlas);
@@ -1387,6 +1400,95 @@ mod tests {
         assert!(img.data[bev2_center + 1] > 180);
         assert!(img.data[bev2_tl + 1] < 80);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn inspect_showcase_renders_new_widgets() {
+        use crate::ui::types::Rect;
+        use crate::ui::{
+            Alert, AlertLevel, BarChart, CalendarDate, ChartSeries, DatePicker, DockArea, DockTree,
+            Drawer, DrawerSide, Knob, LineChart, Popover, ProgressBar, TabId, XyPad,
+        };
+
+        let dir = std::env::temp_dir().join("lumenic_inspect_showcase_test");
+        let _ = std::fs::create_dir_all(&dir);
+        let opts = InspectOptions {
+            width: 960,
+            height: 720,
+            scale_factor: 1.0,
+            out_png: dir.join("showcase.png"),
+            out_json: dir.join("showcase.json"),
+        };
+
+        let mut gain = 0.6_f32;
+        let (mut x, mut y) = (0.25_f32, 0.75_f32);
+        let mut date = CalendarDate::new(2024, 2, 29).expect("valid date");
+        let mut pop_open = true;
+        let mut drawer_open = true;
+        let mut dock = DockTree::new(vec![TabId(1), TabId(2)]);
+        let line = [ChartSeries::new("A", &[1.0, 3.0, 2.0, 5.0])];
+        let bars = [ChartSeries::new("B", &[4.0, 2.0, 6.0])];
+
+        inspect_to_files(&opts, |ui, _app| {
+            ui.col(|ui| {
+                let _ = Alert::new("alert", AlertLevel::Warning)
+                    .title("Heads up")
+                    .message("Showcase alert")
+                    .show(ui);
+                ui.row(|ui| {
+                    let _ = Knob::new("Gain", &mut gain, 0.0..=1.0).show(ui);
+                    let _ = XyPad::new("Pad", &mut x, &mut y, 0.0..=1.0, 0.0..=1.0).show(ui);
+                    let _ = DatePicker::new("Date", &mut date).show(ui);
+                    let _ = ProgressBar::new(0.4).show(ui);
+                })
+                .gap(12.0);
+                ui.row(|ui| {
+                    let _ = LineChart::new("line", &line).size(300.0, 160.0).show(ui);
+                    let _ = BarChart::new("bars", &["x", "y", "z"], &bars)
+                        .size(300.0, 160.0)
+                        .show(ui);
+                })
+                .gap(12.0);
+                ui.col(|ui| {
+                    let _ = DockArea::new(
+                        "dock",
+                        &mut dock,
+                        |t| format!("Tab {}", t.0),
+                        |ui, t| {
+                            ui.txt(&format!("Content {}", t.0));
+                        },
+                    )
+                    .show(ui);
+                })
+                .w(400.0)
+                .h(160.0);
+            })
+            .p(12.0)
+            .gap(12.0);
+            Popover::new("pop", &mut pop_open, Rect::new(600.0, 40.0, 80.0, 24.0)).show(ui, |ui| {
+                ui.txt("Popover body");
+            });
+            Drawer::new("drawer", &mut drawer_open)
+                .side(DrawerSide::Right)
+                .show(ui, |ui| {
+                    ui.txt("Drawer body");
+                });
+        })
+        .expect("inspect succeeds");
+
+        let png_bytes = std::fs::read(&opts.out_png).expect("png exists");
+        let img = decode_png(&png_bytes).expect("valid png");
+        assert_eq!((img.width, img.height), (960, 720));
+        let px = img.data.as_chunks::<4>().0;
+        let first = px[0];
+        let distinct = px.iter().filter(|p| **p != first).count();
+        assert!(distinct > 10_000, "showcase raster looks empty: {distinct}");
+
+        let json = std::fs::read_to_string(&opts.out_json).expect("json exists");
+        for label in ["Heads up", "Gain", "Popover body", "Drawer body", "Tab 1"] {
+            assert!(json.contains(label), "missing {label} in layout json");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

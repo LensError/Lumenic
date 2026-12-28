@@ -51,6 +51,22 @@ impl Color {
         }
     }
 
+    /// Linearly interpolates RGBA channels toward `other` by `t` (`0.0..=1.0`).
+    pub fn lerp(self, other: Self, t: f32) -> Self {
+        let k = t.clamp(0.0, 1.0);
+        let mix = |a: u8, b: u8| -> u8 {
+            (f32::from(a) + (f32::from(b) - f32::from(a)) * k)
+                .round()
+                .clamp(0.0, 255.0) as u8
+        };
+        Self::rgba(
+            mix(self.r, other.r),
+            mix(self.g, other.g),
+            mix(self.b, other.b),
+            mix(self.a, other.a),
+        )
+    }
+
     /// Converts channels to normalized linear-range `[f32; 4]` floats in `0.0..=1.0`.
     pub fn to_normalized_f32(self) -> [f32; 4] {
         [
@@ -63,7 +79,7 @@ impl Color {
 }
 
 /// Axis-aligned rectangle in logical UI coordinates (origin at top-left).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
     /// Left X coordinate in logical points.
     pub x: f32,
@@ -320,6 +336,8 @@ pub enum Span<'a> {
     Bold(&'a str),
     /// Italicized text slice.
     Italic(&'a str),
+    /// Text slice rendered with a horizontal strike-through bar.
+    Strikethrough(&'a str),
     /// Inline monospace code pill slice.
     Code(&'a str),
     /// Highlighted `@mention` pill slice.
@@ -395,12 +413,18 @@ impl<'a> Span<'a> {
         Self::MonoColored { text, color }
     }
 
+    /// Creates a strikethrough text span.
+    pub const fn strikethrough(text: &'a str) -> Self {
+        Self::Strikethrough(text)
+    }
+
     /// Returns the display text slice of this span.
     pub const fn as_str(&self) -> &'a str {
         match *self {
             Self::Text(s)
             | Self::Bold(s)
             | Self::Italic(s)
+            | Self::Strikethrough(s)
             | Self::Code(s)
             | Self::Mention(s)
             | Self::Mono(s)
@@ -475,7 +499,7 @@ pub enum CsdAction {
     StartDrag,
 }
 
-/// Visual style configuration for [`UiContext::csd_titlebar_styled`](crate::UiContext::csd_titlebar_styled).
+/// Visual style configuration for `UiContext::csd_titlebar_styled`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CsdStyle {
     /// Titlebar background color (`None` uses `theme.surface`).
@@ -602,6 +626,8 @@ pub struct WindowConfig {
     pub min_height: Option<u32>,
     /// Optional `(width, height, rgba8)` window and taskbar icon payload.
     pub icon_rgba: Option<(u32, u32, Vec<u8>)>,
+    /// Optional encoded PNG/ICO/BMP/GIF window icon bytes decoded on window startup.
+    pub icon_encoded: Option<Vec<u8>>,
     /// Bundled custom font `(family_name, ttf_or_otf_bytes)` entries registered at startup.
     pub fonts: Vec<(String, Vec<u8>)>,
     /// Optional global default sans-serif font family name or registered alias.
@@ -625,6 +651,7 @@ impl Default for WindowConfig {
             min_width: Some(320),
             min_height: Some(240),
             icon_rgba: None,
+            icon_encoded: None,
             fonts: Vec::new(),
             default_font: None,
             default_mono_font: None,
@@ -699,10 +726,10 @@ impl WindowConfig {
         self.icon_rgba(width, height, rgba)
     }
 
-    /// Sets the window and taskbar icon by decoding PNG, `.ico`, BMP, or GIF bytes.
+    /// Sets the window and taskbar icon by storing encoded PNG, `.ico`, BMP, or GIF bytes decoded at startup.
     pub fn icon_png(mut self, png_or_ico_bytes: &[u8]) -> Self {
-        if let Ok(img) = crate::gfx::image::decode_image(png_or_ico_bytes) {
-            self.icon_rgba = Some((img.width, img.height, img.data));
+        if !png_or_ico_bytes.is_empty() {
+            self.icon_encoded = Some(png_or_ico_bytes.to_vec());
         }
         self
     }
@@ -904,12 +931,12 @@ pub struct PerfStats {
     pub sdf_instances: usize,
     /// Total layout tree node count allocated this frame.
     pub node_count: usize,
-    /// Per-frame bump arena bytes currently in use.
-    pub arena_used_bytes: usize,
-    /// Pre-allocated fixed capacity of the per-frame bump arena in bytes.
-    pub arena_capacity_bytes: usize,
-    /// High-water mark of bump arena usage across frames in bytes.
-    pub arena_high_water_bytes: usize,
+    /// Per-frame node/style pool bytes currently in use.
+    pub pool_used_bytes: usize,
+    /// Pre-allocated capacity of the per-frame node/style pools in bytes.
+    pub pool_capacity_bytes: usize,
+    /// High-water mark of per-frame node/style pool usage across frames in bytes.
+    pub pool_high_water_bytes: usize,
     /// Width and height of the RGBA8 glyph atlas texture in pixels.
     pub glyph_atlas_size: [u32; 2],
     /// Fraction (`0.0..=1.0`) of glyph atlas pixels currently populated.

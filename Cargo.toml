@@ -1,6 +1,15 @@
+[workspace]
+members = [
+    ".",
+    "crates/lumenic-core",
+    "crates/lumenic-net",
+    "crates/lumenic-md",
+]
+resolver = "2"
+
 [package]
 name = "lumenic"
-version = "0.1.11"
+version = "0.2.0"
 edition = "2021"
 description = "Lean cross-platform native and WebAssembly application framework"
 license = "MIT OR Apache-2.0"
@@ -17,14 +26,19 @@ name = "lumenic"
 path = "src/lib.rs"
 
 [features]
-default = ["network", "dialogs", "clipboard", "tray"]
-network = ["dep:rustls", "dep:webpki-roots"]
+default = ["network", "dialogs", "clipboard", "tray", "markdown"]
+network = ["lumenic-net/network"]
+markdown = ["dep:lumenic-md"]
 dialogs = ["dep:rfd"]
 clipboard = ["dep:arboard"]
 tray = ["dep:tray-icon"]
 gltf = ["dep:gltf"]
+a11y = ["dep:accesskit", "dep:accesskit_winit"]
 
 [dependencies]
+lumenic-core = { version = "0.2.0", path = "crates/lumenic-core" }
+lumenic-net = { version = "0.2.0", path = "crates/lumenic-net", default-features = false }
+lumenic-md = { version = "0.2.0", path = "crates/lumenic-md", optional = true }
 winit = "0.30"
 glow = "0.16"
 cosmic-text = { version = "0.12", default-features = false, features = ["std", "swash"] }
@@ -37,11 +51,11 @@ gltf = { version = "1.4", default-features = false, features = ["utils", "extras
 glutin = "0.32"
 glutin-winit = "0.5"
 raw-window-handle = "0.6"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
-webpki-roots = { version = "0.26", optional = true }
 arboard = { version = "3", default-features = false, optional = true }
 rfd = { version = "0.15", default-features = false, optional = true }
 tray-icon = { version = "0.26", default-features = false, features = ["ksni"], optional = true }
+accesskit = { version = "0.25", optional = true }
+accesskit_winit = { version = "0.34", default-features = false, features = ["accesskit_unix", "async-io", "rwh_06"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"], optional = true }

@@ -1,11 +1,13 @@
 pub(crate) mod clipboard;
 pub mod dialogs;
 mod gl;
-pub mod http;
+pub use lumenic_net::http;
 mod input;
 pub mod tray;
-pub mod ws;
+pub use lumenic_net::ws;
 
+#[cfg(all(not(target_arch = "wasm32"), feature = "a11y"))]
+mod a11y;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
@@ -14,14 +16,14 @@ pub mod offscreen;
 mod wasm;
 
 use std::collections::HashMap;
-use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
+pub use lumenic_core::Waker;
+
+pub use gl::GlBackend;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use gl::OffscreenTarget;
 pub(crate) use gl::RenderTargetHandle;
-pub use gl::GlBackend;
 #[cfg(not(target_arch = "wasm32"))]
 pub use offscreen::{OffscreenHost, OffscreenSurface, OffscreenSurfaceConfig, OffscreenSurfaceId};
 use tray::TrayCommand;
@@ -69,7 +71,7 @@ pub fn attach_cli_console_if_needed(args: &[String]) -> bool {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum UserEvent {
     Wake,
     #[cfg(not(target_arch = "wasm32"))]
@@ -77,12 +79,21 @@ pub enum UserEvent {
         line: String,
         reply: std::sync::mpsc::Sender<String>,
     },
+    #[cfg(all(not(target_arch = "wasm32"), feature = "a11y"))]
+    AccessKit(accesskit_winit::Event),
     #[cfg(target_arch = "wasm32")]
     RouteChanged(String),
     #[cfg(target_arch = "wasm32")]
     Paste(String),
     #[cfg(target_arch = "wasm32")]
     ResizeCanvas,
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "a11y"))]
+impl From<accesskit_winit::Event> for UserEvent {
+    fn from(event: accesskit_winit::Event) -> Self {
+        Self::AccessKit(event)
+    }
 }
 
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -115,33 +126,16 @@ pub(crate) enum TextureOp {
     Destroy(TextureId),
 }
 
-/// Thread-safe handle to wake the UI event loop from background threads.
-#[derive(Clone, Default)]
-pub struct Waker {
-    inner: Option<Arc<dyn Fn() + Send + Sync>>,
-}
-
-impl Waker {
-    pub(crate) fn from_fn(f: impl Fn() + Send + Sync + 'static) -> Self {
-        Self {
-            inner: Some(Arc::new(f)),
+pub(crate) fn resolve_window_icon(config: &WindowConfig) -> Option<(u32, u32, Vec<u8>)> {
+    if let Some((w, h, ref rgba)) = config.icon_rgba {
+        return Some((w, h, rgba.clone()));
+    }
+    if let Some(ref bytes) = config.icon_encoded {
+        if let Ok(img) = crate::gfx::image::decode_image(bytes) {
+            return Some((img.width, img.height, img.data));
         }
     }
-
-    /// Wakes the UI event loop so pending state changes are drawn.
-    pub fn wake(&self) {
-        if let Some(f) = &self.inner {
-            f();
-        }
-    }
-}
-
-impl fmt::Debug for Waker {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Waker")
-            .field("active", &self.inner.is_some())
-            .finish()
-    }
+    None
 }
 
 /// Application lifecycle and loop handle exposed to frame callbacks.

@@ -835,10 +835,7 @@ impl OffscreenHost {
 impl Drop for OffscreenHost {
     fn drop(&mut self) {
         if self.gl_ctx.make_current().is_ok() {
-            let had_interop = self
-                .surfaces
-                .values()
-                .any(|s| s.d3d11_interop.is_some());
+            let had_interop = self.surfaces.values().any(|s| s.d3d11_interop.is_some());
             if had_interop {
                 self.gl.finish();
             }
@@ -965,8 +962,11 @@ mod platform {
 
     #[link(name = "kernel32")]
     extern "system" {
-        fn GetModuleHandleExW(dw_flags: u32, lp_module_name: *const c_void, ph_module: *mut isize)
-            -> i32;
+        fn GetModuleHandleExW(
+            dw_flags: u32,
+            lp_module_name: *const c_void,
+            ph_module: *mut isize,
+        ) -> i32;
         fn GetModuleHandleW(lp_module_name: *const u16) -> isize;
         fn LoadLibraryW(lp_lib_file_name: *const u16) -> isize;
         fn FreeLibrary(h_lib_module: isize) -> i32;
@@ -1105,10 +1105,9 @@ mod platform {
                 register_object: core::mem::transmute::<*const c_void, WglDxRegisterObjectNvFn>(
                     p_reg,
                 ),
-                unregister_object: core::mem::transmute::<
-                    *const c_void,
-                    WglDxUnregisterObjectNvFn,
-                >(p_unreg),
+                unregister_object: core::mem::transmute::<*const c_void, WglDxUnregisterObjectNvFn>(
+                    p_unreg,
+                ),
                 lock_objects: core::mem::transmute::<*const c_void, WglDxLockObjectsNvFn>(p_lock),
                 unlock_objects: core::mem::transmute::<*const c_void, WglDxUnlockObjectsNvFn>(
                     p_unlock,
@@ -1158,11 +1157,8 @@ mod platform {
             }
 
             let seq = CLASS_SEQ.fetch_add(1, Ordering::Relaxed);
-            let class_name = encode_wide_nul(&format!(
-                "LumenicOffscreen_{}_{}",
-                std::process::id(),
-                seq
-            ));
+            let class_name =
+                encode_wide_nul(&format!("LumenicOffscreen_{}_{}", std::process::id(), seq));
             let opengl32_name = encode_wide_nul("opengl32.dll");
             // SAFETY: null-terminated UTF-16 DLL name.
             let opengl32 = unsafe { LoadLibraryW(opengl32_name.as_ptr()) };
@@ -1308,8 +1304,7 @@ mod platform {
             }
 
             // SAFETY: `boot_rc` is current on this thread; query `wglCreateContextAttribsARB`.
-            let arb_ptr =
-                unsafe { wglGetProcAddress(c"wglCreateContextAttribsARB".as_ptr()) };
+            let arb_ptr = unsafe { wglGetProcAddress(c"wglCreateContextAttribsARB".as_ptr()) };
             if !is_valid_wgl_proc(arb_ptr) {
                 return Err(Error::Graphics(String::from(
                     "WGL_ARB_create_context is unavailable (OpenGL 3.3 Core required)",
@@ -1380,7 +1375,10 @@ mod platform {
             self.dx_interop.is_some()
         }
 
-        pub(super) unsafe fn dx_open_device(&self, d3d11_device: *mut c_void) -> Result<isize, Error> {
+        pub(super) unsafe fn dx_open_device(
+            &self,
+            d3d11_device: *mut c_void,
+        ) -> Result<isize, Error> {
             let fns = self.dx_interop.as_ref().ok_or_else(|| {
                 Error::Graphics(String::from("WGL_NV_DX_interop2 is not supported"))
             })?;
@@ -1489,7 +1487,11 @@ mod platform {
             )))
         }
 
-        pub(super) fn dx_unlock_object(&self, h_device: isize, h_object: isize) -> Result<(), Error> {
+        pub(super) fn dx_unlock_object(
+            &self,
+            h_device: isize,
+            h_object: isize,
+        ) -> Result<(), Error> {
             if h_device == 0 || h_object == 0 {
                 return Err(Error::InvalidInput(String::from(
                     "wglDXUnlockObjectsNV requires non-zero device and object handles",
@@ -1690,7 +1692,11 @@ mod platform {
 
         pub(super) fn dx_unregister_object(&self, _h_device: isize, _h_object: isize) {}
 
-        pub(super) fn dx_lock_object(&self, _h_device: isize, _h_object: isize) -> Result<(), Error> {
+        pub(super) fn dx_lock_object(
+            &self,
+            _h_device: isize,
+            _h_object: isize,
+        ) -> Result<(), Error> {
             Err(Error::Graphics(String::from(
                 "WGL_NV_DX_interop2 is only supported on Windows",
             )))
@@ -1716,9 +1722,7 @@ mod platform {
     }
 
     fn init_egl_display(display: EglDisplay) -> Result<(NativeOffscreenGl, glow::Context), Error> {
-        let supports_surfaceless = display
-            .extensions()
-            .contains("EGL_KHR_surfaceless_context");
+        let supports_surfaceless = display.extensions().contains("EGL_KHR_surfaceless_context");
 
         let mut templates = vec![
             ConfigTemplateBuilder::new()
@@ -1789,8 +1793,10 @@ mod platform {
             let one = NonZeroU32::new(1).expect("nonzero");
             let pb_attrs = SurfaceAttributesBuilder::<PbufferSurface>::new().build(one, one);
             // SAFETY: `config` belongs to `display` and `pb_attrs` specifies valid 1x1 dimensions.
-            let pb = unsafe { display.create_pbuffer_surface(&config, &pb_attrs) }
-                .map_err(|e| Error::Graphics(format!("EGL pbuffer surface creation failed: {e}")))?;
+            let pb =
+                unsafe { display.create_pbuffer_surface(&config, &pb_attrs) }.map_err(|e| {
+                    Error::Graphics(format!("EGL pbuffer surface creation failed: {e}"))
+                })?;
             let ctx = not_current
                 .make_current(&pb)
                 .map_err(|e| Error::Graphics(format!("EGL make_current failed: {e}")))?;
@@ -1870,7 +1876,11 @@ mod platform {
 
         pub(super) fn dx_unregister_object(&self, _h_device: isize, _h_object: isize) {}
 
-        pub(super) fn dx_lock_object(&self, _h_device: isize, _h_object: isize) -> Result<(), Error> {
+        pub(super) fn dx_lock_object(
+            &self,
+            _h_device: isize,
+            _h_object: isize,
+        ) -> Result<(), Error> {
             Err(Error::Graphics(String::from(
                 "WGL_NV_DX_interop2 is only supported on Windows",
             )))
@@ -1987,7 +1997,9 @@ mod tests {
             );
 
             // Surface 2: render with independent opaque clear color and verify texture upload isolation.
-            let tex_rgba = [0u8, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255];
+            let tex_rgba = [
+                0u8, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255,
+            ];
             let tid = host
                 .surface_mut(s2)
                 .unwrap()
@@ -2005,7 +2017,11 @@ mod tests {
             host.read_pixels_rgba_into(s2, &mut s2_buf, false)
                 .expect("read s2");
             let s2_px = &s2_buf[(8 * 64 + 8) * 4..(8 * 64 + 8) * 4 + 4];
-            assert_eq!(s2_px, &[0, 255, 0, 255], "uploaded green texture not rendered");
+            assert_eq!(
+                s2_px,
+                &[0, 255, 0, 255],
+                "uploaded green texture not rendered"
+            );
 
             // Resize s1 dynamically and verify Dual-Kawase glass renders into offscreen FBO cleanly.
             host.resize_surface(s1, 80, 48, 1.5).expect("resize s1");
@@ -2090,15 +2106,24 @@ mod tests {
         let mut buf = vec![0u8; host.surface(s2).unwrap().rgba_byte_len()];
         host.read_pixels_rgba_into(s2, &mut buf, false)
             .expect("read s2");
-        assert_eq!(&buf[(8 * 64 + 8) * 4..(8 * 64 + 8) * 4 + 4], &[220, 40, 40, 255]);
-        assert_eq!(&buf[(55 * 64 + 8) * 4..(55 * 64 + 8) * 4 + 4], &[0, 0, 0, 0]);
+        assert_eq!(
+            &buf[(8 * 64 + 8) * 4..(8 * 64 + 8) * 4 + 4],
+            &[220, 40, 40, 255]
+        );
+        assert_eq!(
+            &buf[(55 * 64 + 8) * 4..(55 * 64 + 8) * 4 + 4],
+            &[0, 0, 0, 0]
+        );
 
         host.blit_to_fbo(s1, s2_fbo, 64, 64, true)
             .expect("blit s1 -> s2 flipped");
         host.read_pixels_rgba_into(s2, &mut buf, false)
             .expect("read s2 flipped");
         assert_eq!(&buf[(8 * 64 + 8) * 4..(8 * 64 + 8) * 4 + 4], &[0, 0, 0, 0]);
-        assert_eq!(&buf[(55 * 64 + 8) * 4..(55 * 64 + 8) * 4 + 4], &[220, 40, 40, 255]);
+        assert_eq!(
+            &buf[(55 * 64 + 8) * 4..(55 * 64 + 8) * 4 + 4],
+            &[220, 40, 40, 255]
+        );
     }
 
     #[cfg(target_os = "windows")]
@@ -2180,8 +2205,7 @@ mod tests {
 
         unsafe fn com_release(obj: *mut c_void) {
             if !obj.is_null() {
-                let release: IUnknownReleaseFn =
-                    core::mem::transmute(com_vtable_fn(obj, 2));
+                let release: IUnknownReleaseFn = core::mem::transmute(com_vtable_fn(obj, 2));
                 let _ = release(obj);
             }
         }
@@ -2198,7 +2222,10 @@ mod tests {
             return;
         }
 
-        let dll_name: Vec<u16> = "d3d11.dll".encode_utf16().chain(core::iter::once(0)).collect();
+        let dll_name: Vec<u16> = "d3d11.dll"
+            .encode_utf16()
+            .chain(core::iter::once(0))
+            .collect();
         // SAFETY: null-terminated UTF-16 system DLL name.
         let d3d11_mod = unsafe { LoadLibraryW(dll_name.as_ptr()) };
         assert_ne!(d3d11_mod, 0, "failed to load d3d11.dll");
@@ -2252,7 +2279,10 @@ mod tests {
             mip_levels: 1,
             array_size: 1,
             format: DXGI_FORMAT_R8G8B8A8_UNORM,
-            sample_desc: DxgiSampleDesc { count: 1, quality: 0 },
+            sample_desc: DxgiSampleDesc {
+                count: 1,
+                quality: 0,
+            },
             usage: D3D11_USAGE_DEFAULT,
             bind_flags: D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE,
             cpu_access_flags: 0,
@@ -2353,8 +2383,7 @@ mod tests {
                 ui.col(|_| {}).w(32.0).h(32.0).bg(Color::rgb(r, 60, 120));
             })
             .expect("render cycle");
-            host.blit_to_d3d11_texture(s1, true)
-                .expect("blit cycle");
+            host.blit_to_d3d11_texture(s1, true).expect("blit cycle");
             assert_eq!(read_d3d11_pixel(tex1, 8, 8), [r, 60, 120, 255]);
         }
 
@@ -2432,7 +2461,10 @@ mod tests {
         let mut rgba = vec![0u8; host.surface(s1).unwrap().rgba_byte_len()];
         host.read_pixels_rgba_into(s1, &mut rgba, false)
             .expect("CPU readback fallback after wedged detach");
-        assert_eq!(&rgba[(8 * 32 + 8) * 4..(8 * 32 + 8) * 4 + 4], &[40, 180, 90, 255]);
+        assert_eq!(
+            &rgba[(8 * 32 + 8) * 4..(8 * 32 + 8) * 4 + 4],
+            &[40, 180, 90, 255]
+        );
 
         // Clean up the synthetic GL texture name (since wedged detach intentionally skipped deleting it).
         host.gl.destroy_interop_texture(tex);
@@ -2474,12 +2506,7 @@ mod tests {
 
         let mut icon_rect = crate::ui::types::Rect::ZERO;
         host.step_frame_forced(surf, 0.016, |ui, _app| {
-            let _ = ui.csd_titlebar_styled(
-                "LumenX",
-                38.0,
-                crate::ui::CsdStyle::default(),
-                |_| {},
-            );
+            let _ = ui.csd_titlebar_styled("LumenX", 38.0, crate::ui::CsdStyle::default(), |_| {});
         })
         .expect("render csd_titlebar_styled");
 
@@ -2571,11 +2598,19 @@ mod tests {
         }
 
         let errors = host.surface(id).unwrap().app().shader_errors().to_vec();
-        assert_eq!(errors.len(), 1, "one failing source is reported exactly once: {errors:?}");
-        assert!(errors[0].contains("0xA2") && errors[0].contains("frag_color"), "{errors:?}");
+        assert_eq!(
+            errors.len(),
+            1,
+            "one failing source is reported exactly once: {errors:?}"
+        );
+        assert!(
+            errors[0].contains("0xA2") && errors[0].contains("frag_color"),
+            "{errors:?}"
+        );
 
         let mut rgba = vec![0u8; host.surface(id).unwrap().rgba_byte_len()];
-        host.read_pixels_rgba_into(id, &mut rgba, false).expect("read pixels");
+        host.read_pixels_rgba_into(id, &mut rgba, false)
+            .expect("read pixels");
         let px = |x: usize, y: usize| &rgba[(y * 64 + x) * 4..(y * 64 + x) * 4 + 3];
         assert_eq!(px(16, 16), &[255, 0, 0], "valid pass draws");
         assert_eq!(px(48, 16), &[0, 0, 0], "failed pass draws nothing");

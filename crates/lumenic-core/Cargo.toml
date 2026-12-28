@@ -1,0 +1,10 @@
+[package]
+name = "lumenic-core"
+version = "0.2.0"
+edition = "2021"
+description = "Zero-dependency core UI types, IDs, physics, text editing, and rich-span primitives for Lumenic"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "lumenic_core"
+path = "src/lib.rs"

@@ -51,6 +51,8 @@ struct WasmAppRunner<F> {
     proxy: EventLoopProxy<UserEvent>,
     listeners_attached: bool,
     last_frame_ms: Option<f64>,
+    wake_timer_id: Option<i32>,
+    wake_closure: Option<Closure<dyn FnMut()>>,
     windows: HashMap<WindowId, WasmWindowState>,
 }
 
@@ -65,8 +67,8 @@ impl<F: FnMut(&mut UiContext, &mut App)> WasmAppRunner<F> {
         let mut app = App::default();
         app.set_route_internal(read_browser_route());
         let mut ui = UiContext::new();
-        if let Some((w, h, ref rgba)) = config.icon_rgba {
-            if let Ok(tex) = app.create_texture_rgba(w, h, rgba) {
+        if let Some((w, h, rgba)) = crate::os::resolve_window_icon(&config) {
+            if let Ok(tex) = app.create_texture_rgba(w, h, &rgba) {
                 ui.set_window_icon(Some(tex));
             }
         }
@@ -81,6 +83,8 @@ impl<F: FnMut(&mut UiContext, &mut App)> WasmAppRunner<F> {
             proxy,
             listeners_attached: false,
             last_frame_ms: None,
+            wake_timer_id: None,
+            wake_closure: None,
             windows: HashMap::new(),
         }
     }
@@ -482,11 +486,35 @@ impl<F: FnMut(&mut UiContext, &mut App)> ApplicationHandler<UserEvent> for WasmA
                     sync_aria_dom(self.ui.semantics());
                 }
                 win.dirty = false;
-                if self.ui.has_active_animations()
+                let anim_or_req = self.ui.has_active_animations()
                     || self.app.take_redraw_request()
-                    || matches!(self.loop_mode, LoopMode::FixedTimestep(_))
-                {
+                    || matches!(self.loop_mode, LoopMode::FixedTimestep(_));
+                if anim_or_req {
+                    if let Some(tid) = self.wake_timer_id.take() {
+                        if let Some(w) = web_sys::window() {
+                            w.clear_timeout_with_handle(tid);
+                        }
+                    }
                     win.request_redraw_once();
+                } else if let Some(delay_s) = self.ui.next_wake_delay() {
+                    if let Some(w) = web_sys::window() {
+                        if let Some(tid) = self.wake_timer_id.take() {
+                            w.clear_timeout_with_handle(tid);
+                        }
+                        let ms = (delay_s * 1000.0).ceil().clamp(1.0, 60_000.0) as i32;
+                        let p = self.proxy.clone();
+                        let cb = self.wake_closure.get_or_insert_with(|| {
+                            Closure::wrap(Box::new(move || {
+                                let _ = p.send_event(UserEvent::Wake);
+                            }) as Box<dyn FnMut()>)
+                        });
+                        if let Ok(tid) = w.set_timeout_with_callback_and_timeout_and_arguments_0(
+                            cb.as_ref().unchecked_ref(),
+                            ms,
+                        ) {
+                            self.wake_timer_id = Some(tid);
+                        }
+                    }
                 }
             }
             _ => {}
@@ -664,20 +692,30 @@ fn sync_aria_dom(nodes: &[crate::ui::draw::SemanticNode]) {
             Role::Window => "application",
             Role::Button => "button",
             Role::Toggle => "switch",
+            Role::Checkbox => "checkbox",
+            Role::Radio => "radio",
             Role::TextInput => "textbox",
             Role::Slider => "slider",
             Role::Dropdown => "combobox",
             Role::Modal => "dialog",
+            Role::TabList => "tablist",
+            Role::Tab => "tab",
+            Role::Tree => "tree",
+            Role::TreeItem => "treeitem",
+            Role::Menu => "menu",
+            Role::MenuItem => "menuitem",
+            Role::Tooltip => "tooltip",
+            Role::ProgressBar => "progressbar",
             Role::Divider => "separator",
             Role::Image => "img",
             Role::Label => "note",
-            Role::Container | Role::Viewport | Role::SplitDivider => "region",
+            Role::Container | Role::Viewport | Role::SplitDivider | Role::ScrollArea => "region",
         };
         let _ = el.set_attribute("role", role);
         let _ = el.set_attribute("aria-label", &n.label);
         if let Some(ref val) = n.value {
             let _ = el.set_attribute("aria-valuetext", val);
-            if n.role == Role::Toggle {
+            if matches!(n.role, Role::Toggle | Role::Checkbox | Role::Radio) {
                 let _ = el.set_attribute(
                     "aria-checked",
                     if val == "true" || val == "on" {

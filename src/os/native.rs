@@ -16,8 +16,8 @@ use glutin::surface::{Surface, SurfaceAttributesBuilder, SwapInterval, WindowSur
 use glutin_winit::{DisplayBuilder, GlWindow};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
-use winit::event::{ElementState, Ime, WindowEvent};
+use winit::dpi::{LogicalPosition, LogicalSize};
+use winit::event::{ElementState, Ime, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{ResizeDirection, Window, WindowAttributes, WindowId};
 
@@ -125,8 +125,13 @@ struct WindowState {
     scale_factor: f32,
     dirty: bool,
     continuous_redraw: bool,
+    wake_deadline: Option<Instant>,
+    last_ime_rect: Option<crate::ui::types::Rect>,
     last_cursor: crate::ui::types::CursorIcon,
+    active_touch_id: Option<u64>,
     popover_id: Option<PopoverId>,
+    #[cfg(feature = "a11y")]
+    a11y: Option<crate::os::a11y::A11yBridge>,
 }
 
 struct OsAppRunner<F> {
@@ -143,6 +148,8 @@ struct OsAppRunner<F> {
     last_frame: Instant,
     mcp_batch: SdfBatch,
     mcp_last_png: Vec<u8>,
+    #[cfg(feature = "a11y")]
+    event_proxy: Option<EventLoopProxy<UserEvent>>,
     #[cfg(feature = "tray")]
     tray: Option<crate::os::tray::backend::NativeTray>,
 }
@@ -151,10 +158,8 @@ impl<F: FnMut(&mut UiContext, &mut App)> OsAppRunner<F> {
     fn new(config: WindowConfig, loop_mode: LoopMode, update: F) -> Self {
         crate::os::apply_window_config_fonts(&config);
         let mut app = App::default();
-        let window_icon_tex = config
-            .icon_rgba
-            .as_ref()
-            .and_then(|(w, h, rgba)| app.create_texture_rgba(*w, *h, rgba).ok());
+        let window_icon_tex = crate::os::resolve_window_icon(&config)
+            .and_then(|(w, h, rgba)| app.create_texture_rgba(w, h, &rgba).ok());
         Self {
             config,
             loop_mode,
@@ -169,6 +174,8 @@ impl<F: FnMut(&mut UiContext, &mut App)> OsAppRunner<F> {
             last_frame: Instant::now(),
             mcp_batch: SdfBatch::default(),
             mcp_last_png: Vec::new(),
+            #[cfg(feature = "a11y")]
+            event_proxy: None,
             #[cfg(feature = "tray")]
             tray: None,
         }
@@ -205,8 +212,8 @@ impl<F: FnMut(&mut UiContext, &mut App)> OsAppRunner<F> {
         if let (Some(mw), Some(mh)) = (config.min_width, config.min_height) {
             attrs = attrs.with_min_inner_size(LogicalSize::new(mw, mh));
         }
-        if let Some((w, h, ref rgba)) = config.icon_rgba {
-            if let Ok(icon) = winit::window::Icon::from_rgba(rgba.clone(), w, h) {
+        if let Some((w, h, rgba)) = crate::os::resolve_window_icon(config) {
+            if let Ok(icon) = winit::window::Icon::from_rgba(rgba, w, h) {
                 attrs = attrs.with_window_icon(Some(icon));
             }
         }
@@ -300,6 +307,11 @@ impl<F: FnMut(&mut UiContext, &mut App)> OsAppRunner<F> {
         self.gl = Some(GlBackend::new(glow_ctx));
         let mut ui = UiContext::new();
         ui.set_window_icon(self.window_icon_tex);
+        #[cfg(feature = "a11y")]
+        let a11y = self
+            .event_proxy
+            .clone()
+            .map(|p| crate::os::a11y::A11yBridge::new(event_loop, &window, p));
         self.windows.insert(
             id,
             WindowState {
@@ -310,8 +322,13 @@ impl<F: FnMut(&mut UiContext, &mut App)> OsAppRunner<F> {
                 scale_factor: scale,
                 dirty: true,
                 continuous_redraw: false,
+                wake_deadline: None,
+                last_ime_rect: None,
                 last_cursor: crate::ui::types::CursorIcon::Default,
+                active_touch_id: None,
                 popover_id: None,
+                #[cfg(feature = "a11y")]
+                a11y,
             },
         );
         Ok(())
@@ -365,6 +382,11 @@ impl<F: FnMut(&mut UiContext, &mut App)> OsAppRunner<F> {
         let physical = window.inner_size();
         let scale = window.scale_factor() as f32;
         let id = window.id();
+        #[cfg(feature = "a11y")]
+        let a11y = self
+            .event_proxy
+            .clone()
+            .map(|p| crate::os::a11y::A11yBridge::new(event_loop, &window, p));
         self.windows.insert(
             id,
             WindowState {
@@ -375,8 +397,13 @@ impl<F: FnMut(&mut UiContext, &mut App)> OsAppRunner<F> {
                 scale_factor: scale,
                 dirty: true,
                 continuous_redraw: false,
+                wake_deadline: None,
+                last_ime_rect: None,
                 last_cursor: crate::ui::types::CursorIcon::Default,
+                active_touch_id: None,
                 popover_id: Some(popover_id),
+                #[cfg(feature = "a11y")]
+                a11y,
             },
         );
         Ok(())
@@ -430,6 +457,20 @@ impl<F: FnMut(&mut UiContext, &mut App)> OsAppRunner<F> {
             win.ui.begin_frame(logical_w, logical_h, scale);
             (self.update)(&mut win.ui, &mut self.app);
             win.ui.end_frame_with(&mut self.renderer.glyph_atlas);
+            #[cfg(feature = "a11y")]
+            if let Some(ref mut bridge) = win.a11y {
+                bridge.update(&self.config.title, f64::from(scale), win.ui.semantics());
+            }
+            let next_ime = win.ui.focused_caret_rect();
+            if next_ime != win.last_ime_rect {
+                win.last_ime_rect = next_ime;
+                if let Some(r) = next_ime {
+                    win.window.set_ime_cursor_area(
+                        LogicalPosition::new(f64::from(r.x), f64::from(r.y)),
+                        LogicalSize::new(f64::from(r.w.max(2.0)), f64::from(r.h.max(16.0))),
+                    );
+                }
+            }
             let next_cursor = win.ui.active_cursor();
             if next_cursor != win.last_cursor {
                 win.last_cursor = next_cursor;
@@ -468,6 +509,13 @@ impl<F: FnMut(&mut UiContext, &mut App)> OsAppRunner<F> {
             let anim_or_req = win.ui.has_active_animations() || self.app.take_redraw_request();
             let fixed_step = matches!(self.loop_mode, LoopMode::FixedTimestep(_));
             win.continuous_redraw = anim_or_req || fixed_step;
+            win.wake_deadline = if !anim_or_req && !fixed_step {
+                win.ui
+                    .next_wake_delay()
+                    .map(|secs| Instant::now() + Duration::from_secs_f64(secs.max(0.001)))
+            } else {
+                None
+            };
             // In `FixedTimestep`, let `about_to_wait`'s `ControlFlow::WaitUntil` pace the next
             // redraw instead of immediately re-queuing every swap.
             if anim_or_req && !fixed_step {
@@ -708,6 +756,29 @@ impl<F: FnMut(&mut UiContext, &mut App)> ApplicationHandler<UserEvent> for OsApp
                 let resp = self.handle_live_mcp(event_loop, &line);
                 let _ = reply.send(resp);
             }
+            #[cfg(feature = "a11y")]
+            UserEvent::AccessKit(ak_event) => {
+                if let Some(win) = self.windows.get_mut(&ak_event.window_id) {
+                    match ak_event.window_event {
+                        accesskit_winit::WindowEvent::InitialTreeRequested => {
+                            if let Some(ref mut bridge) = win.a11y {
+                                bridge.update(
+                                    &self.config.title,
+                                    f64::from(win.scale_factor.max(1.0)),
+                                    win.ui.semantics(),
+                                );
+                            }
+                        }
+                        accesskit_winit::WindowEvent::ActionRequested(req) => {
+                            if crate::os::a11y::dispatch_action(&mut win.ui, &req) {
+                                win.dirty = true;
+                                win.ui.mark_dirty();
+                            }
+                        }
+                        accesskit_winit::WindowEvent::AccessibilityDeactivated => {}
+                    }
+                }
+            }
         }
     }
 
@@ -717,6 +788,12 @@ impl<F: FnMut(&mut UiContext, &mut App)> ApplicationHandler<UserEvent> for OsApp
         window_id: WindowId,
         event: WindowEvent,
     ) {
+        #[cfg(feature = "a11y")]
+        if let Some(win) = self.windows.get_mut(&window_id) {
+            if let Some(ref mut bridge) = win.a11y {
+                bridge.process_event(&win.window, &event);
+            }
+        }
         match event {
             WindowEvent::CloseRequested => {
                 let closed_pop = self.windows.remove(&window_id).and_then(|w| w.popover_id);
@@ -829,6 +906,45 @@ impl<F: FnMut(&mut UiContext, &mut App)> ApplicationHandler<UserEvent> for OsApp
                     win.dirty = true;
                 }
             }
+            WindowEvent::Touch(touch) => {
+                if let Some(win) = self.windows.get_mut(&window_id) {
+                    let scale = f64::from(win.scale_factor.max(1.0));
+                    let lx = (touch.location.x / scale) as f32;
+                    let ly = (touch.location.y / scale) as f32;
+                    match touch.phase {
+                        TouchPhase::Started => {
+                            if win.active_touch_id.is_none() {
+                                win.active_touch_id = Some(touch.id);
+                                win.ui.on_pointer_move(lx, ly);
+                                win.ui
+                                    .on_pointer_down(crate::ui::types::PointerButton::Left);
+                                win.dirty = true;
+                            }
+                        }
+                        TouchPhase::Moved => {
+                            if win.active_touch_id == Some(touch.id) {
+                                win.ui.on_pointer_move(lx, ly);
+                                win.dirty = true;
+                            }
+                        }
+                        TouchPhase::Ended => {
+                            if win.active_touch_id == Some(touch.id) {
+                                win.active_touch_id = None;
+                                win.ui.on_pointer_move(lx, ly);
+                                win.ui.on_pointer_up(crate::ui::types::PointerButton::Left);
+                                win.dirty = true;
+                            }
+                        }
+                        TouchPhase::Cancelled => {
+                            if win.active_touch_id == Some(touch.id) {
+                                win.active_touch_id = None;
+                                win.ui.on_pointer_cancel();
+                                win.dirty = true;
+                            }
+                        }
+                    }
+                }
+            }
             WindowEvent::ModifiersChanged(mods) => {
                 self.app.modifiers = map_modifiers(mods.state());
             }
@@ -897,14 +1013,27 @@ impl<F: FnMut(&mut UiContext, &mut App)> ApplicationHandler<UserEvent> for OsApp
         let redraw_requested = self.app.take_redraw_request();
         match self.loop_mode {
             LoopMode::Idle => {
+                let now = Instant::now();
+                let mut earliest_wake: Option<Instant> = None;
                 for win in self.windows.values_mut() {
                     let ui_dirty = win.ui.take_dirty();
                     let anim_active = win.ui.has_active_animations();
-                    if ui_dirty || anim_active || redraw_requested || win.dirty {
+                    let timer_due = win.wake_deadline.is_some_and(|d| now >= d);
+                    if timer_due {
+                        win.wake_deadline = None;
+                    }
+                    if ui_dirty || anim_active || redraw_requested || win.dirty || timer_due {
                         win.window.request_redraw();
+                    } else if let Some(deadline) = win.wake_deadline {
+                        earliest_wake =
+                            Some(earliest_wake.map_or(deadline, |cur| cur.min(deadline)));
                     }
                 }
-                event_loop.set_control_flow(ControlFlow::Wait);
+                if let Some(deadline) = earliest_wake {
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+                } else {
+                    event_loop.set_control_flow(ControlFlow::Wait);
+                }
             }
             LoopMode::FixedTimestep(hz) => {
                 let hz = hz.max(1);
@@ -1194,6 +1323,10 @@ where
     }
 
     let mut runner = OsAppRunner::new(config, loop_mode, update);
+    #[cfg(feature = "a11y")]
+    {
+        runner.event_proxy = Some(proxy.clone());
+    }
     let waker = Waker::from_fn(move || {
         let _ = proxy.send_event(UserEvent::Wake);
     });

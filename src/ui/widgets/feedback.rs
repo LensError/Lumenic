@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::context::BoxStyle;
 
 /// Severity level for [`ToastItem`] notifications.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -322,45 +323,139 @@ impl ToastQueue {
     }
 }
 
-impl UiContext {
-    /// Determinate (`0.0..=1.0`) or indeterminate (`< 0.0` or non-finite) progress bar.
-    pub fn progress_bar(&mut self, progress: f32) -> StyleBuilder<'_> {
-        let ordinal = self
+/// Configure-before-build determinate or indeterminate progress bar widget.
+#[derive(Clone, Debug)]
+pub struct ProgressBar {
+    progress: f32,
+    indeterminate: Option<bool>,
+    fill: Option<Color>,
+    track_bg: Option<Color>,
+    track_bd: Option<(f32, Color)>,
+    fill_h: Option<f32>,
+    fill_radius: Option<f32>,
+    style: Option<BoxStyle>,
+}
+
+impl ProgressBar {
+    /// Creates a progress bar with `progress` in `0.0..=1.0` (values `< 0.0` or non-finite default to indeterminate).
+    pub fn new(progress: f32) -> Self {
+        Self {
+            progress,
+            indeterminate: None,
+            fill: None,
+            track_bg: None,
+            track_bd: None,
+            fill_h: None,
+            fill_radius: None,
+            style: None,
+        }
+    }
+
+    /// Overrides the active fill bar color (defaults to `theme.primary`).
+    pub fn fill(mut self, color: Color) -> Self {
+        self.fill = Some(color);
+        self
+    }
+
+    /// Overrides the outer track background color (defaults to `theme.surface_alt`).
+    pub fn track_bg(mut self, color: Color) -> Self {
+        self.track_bg = Some(color);
+        self
+    }
+
+    /// Overrides the outer track border width and color (defaults to `1.0` and `theme.border`).
+    pub fn track_bd(mut self, width: f32, color: Color) -> Self {
+        if width.is_finite() {
+            self.track_bd = Some((width.max(0.0), color));
+        }
+        self
+    }
+
+    /// Overrides the inner fill bar height in logical points (outer track adds `2.0` vertical padding, default `8.0`).
+    pub fn fill_h(mut self, height: f32) -> Self {
+        if height.is_finite() {
+            self.fill_h = Some(height.max(2.0));
+        }
+        self
+    }
+
+    /// Overrides the fill bar corner radius in logical points (defaults to half of `fill_h`).
+    pub fn fill_radius(mut self, radius: f32) -> Self {
+        if radius.is_finite() {
+            self.fill_radius = Some(radius.max(0.0));
+        }
+        self
+    }
+
+    /// Enables or disables animated indeterminate sliding indicator mode.
+    pub fn indeterminate(mut self, enabled: bool) -> Self {
+        self.indeterminate = Some(enabled);
+        self
+    }
+
+    /// Applies a reusable [`BoxStyle`] token to the outer track container.
+    pub fn style(mut self, style: &BoxStyle) -> Self {
+        self.style = Some(style.clone());
+        self
+    }
+
+    /// Emits this progress bar into `ui` and returns its [`StyleBuilder`].
+    pub fn show(self, ui: &mut UiContext) -> StyleBuilder<'_> {
+        let ordinal = ui
             .container_stack
             .last()
-            .map_or(0, |&p| self.nodes[p].children.len());
-        self.ids.push_u64(ordinal as u64);
-        let id = self.ids.id("__progress_bar__");
-        self.ids.pop_id();
+            .map_or(0, |&p| ui.nodes[p].child_count as usize);
+        ui.ids.push_u64(ordinal as u64);
+        let id = ui.ids.id("__progress_bar__");
+        ui.ids.pop_id();
 
-        let indeterminate = !progress.is_finite() || progress < 0.0;
-        let primary = self.theme.primary;
-        let surface_alt = self.theme.surface_alt;
-        let border = self.theme.border;
+        let indeterminate = self
+            .indeterminate
+            .unwrap_or_else(|| !self.progress.is_finite() || self.progress < 0.0);
+        let fill_col = self.fill.unwrap_or(ui.theme.primary);
+        let surface_alt = ui.theme.surface_alt;
+        let border = ui.theme.border;
+        let fh = self.fill_h.unwrap_or(8.0);
+        let pad = 1.0_f32;
+        let outer_h = fh + pad * 2.0;
+        let inner_r = self.fill_radius.unwrap_or(fh * 0.5);
+        let outer_r = if self.fill_radius.is_some() {
+            if inner_r > 0.0 {
+                inner_r + pad
+            } else {
+                0.0
+            }
+        } else {
+            outer_h * 0.5
+        };
 
         let builder = if indeterminate {
-            self.has_active_indeterminate = true;
-            let phase = ((self.elapsed_time_s() * 0.85) % 1.0) as f32;
+            ui.has_active_indeterminate = true;
+            let phase = ((ui.elapsed_time_s() * 0.85) % 1.0) as f32;
             let lead = (phase * 1.35 - 0.35).clamp(0.0, 0.68);
             let fill_w = 0.32_f32;
             let trail = (1.0 - lead - fill_w).max(0.001);
-            self.container_with_id(AxisKind::Row, "ProgressBar", id, |ui| {
+            ui.container_with_id(AxisKind::Row, "ProgressBar", id, |ui| {
                 if lead > 0.001 {
-                    ui.txt("").grow(lead).h(8.0);
+                    ui.txt("").grow(lead).h(fh);
                 }
-                ui.txt("").grow(fill_w).h(8.0).bg(primary).r(4.0);
-                ui.txt("").grow(trail).h(8.0);
+                ui.txt("").grow(fill_w).h(fh).bg(fill_col).r(inner_r);
+                ui.txt("").grow(trail).h(fh);
             })
         } else {
-            let norm = progress.clamp(0.0, 1.0);
-            self.container_with_id(AxisKind::Row, "ProgressBar", id, |ui| {
+            let norm = if self.progress.is_finite() {
+                self.progress.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            ui.container_with_id(AxisKind::Row, "ProgressBar", id, |ui| {
                 if norm >= 0.999 {
-                    ui.txt("").grow(1.0).h(8.0).bg(primary).r(4.0);
+                    ui.txt("").grow(1.0).h(fh).bg(fill_col).r(inner_r);
                 } else if norm <= 0.001 {
-                    ui.txt("").grow(1.0).h(8.0);
+                    ui.txt("").grow(1.0).h(fh);
                 } else {
-                    ui.txt("").grow(norm).h(8.0).bg(primary).r(4.0);
-                    ui.txt("").grow((1.0 - norm).max(0.001)).h(8.0);
+                    ui.txt("").grow(norm).h(fh).bg(fill_col).r(inner_r);
+                    ui.txt("").grow((1.0 - norm).max(0.001)).h(fh);
                 }
             })
         };
@@ -368,102 +463,183 @@ impl UiContext {
         let sem_val = if indeterminate {
             String::from("indeterminate")
         } else {
-            format!("{:.0}%", progress.clamp(0.0, 1.0) * 100.0)
+            let norm = if self.progress.is_finite() {
+                self.progress.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            format!("{:.0}%", norm * 100.0)
         };
+        builder.ui.nodes[builder.node_idx].role = Role::ProgressBar;
         builder.ui.nodes[builder.node_idx].semantic_value = Some(sem_val);
-        builder
+        let mut builder = builder
             .w(180.0)
-            .h(10.0)
-            .p(1.0)
+            .h(outer_h)
+            .p(pad)
             .bg(surface_alt)
             .bd(1.0, border)
-            .r(5.0)
-            .clip()
+            .r(outer_r)
+            .clip();
+        if let Some(ref st) = self.style {
+            builder = builder.apply(st);
+        }
+        if let Some(bg) = self.track_bg {
+            builder = builder.bg(bg);
+        }
+        if let Some((w, c)) = self.track_bd {
+            builder = builder.bd(w, c);
+        }
+        builder
+    }
+}
+
+impl crate::ui::context::Widget for ProgressBar {
+    type Response<'u> = StyleBuilder<'u>;
+    fn show<'u>(self, ui: &'u mut UiContext) -> Self::Response<'u> {
+        ProgressBar::show(self, ui)
+    }
+}
+
+/// Configure-before-build animated vector loading spinner widget.
+#[derive(Clone, Copy, Debug)]
+pub struct Spinner {
+    color: Option<Color>,
+    size: f32,
+    thickness: Option<f32>,
+    speed: f32,
+    segments: usize,
+}
+
+impl Default for Spinner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Spinner {
+    /// Creates a loading spinner with default `20x20` size, `1.0` speed, and `12` segments.
+    pub fn new() -> Self {
+        Self {
+            color: None,
+            size: 20.0,
+            thickness: None,
+            speed: 1.0,
+            segments: 12,
+        }
     }
 
-    /// Indeterminate animated progress bar convenience helper.
-    pub fn progress_bar_indeterminate(&mut self) -> StyleBuilder<'_> {
-        self.progress_bar(-1.0)
+    /// Overrides the base color of the spinner segments (defaults to `theme.primary`).
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
     }
 
-    /// Animated vector loading spinner (`20x20` default).
-    pub fn spinner(&mut self) -> StyleBuilder<'_> {
-        self.has_active_indeterminate = true;
-        let ordinal = self
+    /// Sets the width and height of the spinner in logical points (default `20.0`).
+    pub fn size(mut self, size: f32) -> Self {
+        if size.is_finite() {
+            self.size = size.max(8.0);
+        }
+        self
+    }
+
+    /// Sets the stroke thickness of spinner segments in logical points.
+    pub fn thickness(mut self, width: f32) -> Self {
+        if width.is_finite() {
+            self.thickness = Some(width.max(0.5));
+        }
+        self
+    }
+
+    /// Sets the rotational speed multiplier (default `1.0`; negative reverses direction).
+    pub fn speed(mut self, multiplier: f32) -> Self {
+        if multiplier.is_finite() {
+            self.speed = multiplier;
+        }
+        self
+    }
+
+    /// Sets the number of arc segments (clamped to `4..=32`, default `12`).
+    pub fn segments(mut self, count: usize) -> Self {
+        self.segments = count.clamp(4, 32);
+        self
+    }
+
+    /// Emits this spinner into `ui` and returns its [`StyleBuilder`].
+    pub fn show(self, ui: &mut UiContext) -> StyleBuilder<'_> {
+        ui.has_active_indeterminate = true;
+        let ordinal = ui
             .container_stack
             .last()
-            .map_or(0, |&p| self.nodes[p].children.len());
-        self.ids.push_u64(ordinal as u64);
-        let id = self.ids.id("__spinner__");
-        self.ids.pop_id();
+            .map_or(0, |&p| ui.nodes[p].child_count as usize);
+        ui.ids.push_u64(ordinal as u64);
+        let id = ui.ids.id("__spinner__");
+        ui.ids.pop_id();
 
-        let size = 20.0_f32;
-        let center = [size * 0.5, size * 0.5];
-        let r = 7.5_f32;
-        let base_angle = (self.elapsed_time_s() * 5.2) as f32;
-        let col = self.theme.primary;
-        let mut c = Canvas2D::new([0.0, 0.0]);
-        let segs = 10usize;
+        let size = self.size;
+        let r = 0.375_f32;
+        let base_angle = (ui.elapsed_time_s() * 5.2 * f64::from(self.speed)) as f32;
+        let col = self.color.unwrap_or(ui.theme.primary);
+        let segs = self.segments.clamp(4, 32);
+        let seg_width = self
+            .thickness
+            .map_or(0.11_f32, |t| (t / size).clamp(0.02, 0.45));
         let span = core::f32::consts::TAU * 0.72;
+        let mut segments = Vec::with_capacity(segs);
         for i in 0..segs {
             let t0 = base_angle + (i as f32 / segs as f32) * span;
             let t1 = base_angle + ((i + 1) as f32 / segs as f32) * span;
             let alpha = ((i + 1) as f32 / segs as f32 * f32::from(col.a)).round() as u8;
             let seg_col = Color::rgba(col.r, col.g, col.b, alpha.max(40));
-            c.line(
-                [center[0] + r * t0.cos(), center[1] + r * t0.sin()],
-                [center[0] + r * t1.cos(), center[1] + r * t1.sin()],
-                2.2,
-                seg_col,
-            );
+            segments.push(StrokeSegment {
+                p0: [0.5 + r * t0.cos(), 0.5 + r * t0.sin()],
+                p1: [0.5 + r * t1.cos(), 0.5 + r * t1.sin()],
+                width: seg_width,
+                color: seg_col,
+            });
         }
 
-        let idx = self.alloc_node(
-            LayoutNode {
-                id,
-                role: Role::Container,
-                kind: AxisKind::Leaf,
-                style: Style {
-                    width: Some(size),
-                    height: Some(size),
-                    ..Style::default()
-                },
-                label: String::from("Spinner"),
-                semantic_value: None,
-                text: None,
-                rich_spans: None,
-                rich_links: Vec::new(),
-                sparkline_samples: None,
-                image_tex: None,
-                viewport_data: Some((
-                    c.cmds,
-                    SceneSnapshot {
-                        camera: Camera3D::default(),
-                        draws: Vec::new(),
-                        msaa_samples: 4,
-                    },
-                )),
-                is_scroll: false,
-                scroll_offset_y: 0.0,
-                focusable: false,
-                hit_testable: false,
-                enabled: true,
-                is_overlay: false,
-                children: Vec::new(),
-                intrinsic_w: size,
-                intrinsic_h: size,
-                content_w: size,
-                content_h: size,
-                rect: Rect::ZERO,
-            },
-            true,
-        );
+        let mut node = LayoutNode::new_leaf(id, Role::Container, String::from("Spinner"));
+        node.style.width = Some(size);
+        node.style.height = Some(size);
+        node.payload = NodePayload::Segments {
+            segments,
+            normalized: true,
+        };
+        node.intrinsic_w = size;
+        node.intrinsic_h = size;
+        node.content_w = size;
+        node.content_h = size;
+        let idx = ui.alloc_node(node, true);
 
         StyleBuilder {
-            ui: self,
+            ui,
             node_idx: idx,
             changed: false,
         }
+    }
+}
+
+impl crate::ui::context::Widget for Spinner {
+    type Response<'u> = StyleBuilder<'u>;
+    fn show<'u>(self, ui: &'u mut UiContext) -> Self::Response<'u> {
+        Spinner::show(self, ui)
+    }
+}
+
+impl UiContext {
+    /// Determinate (`0.0..=1.0`) or indeterminate (`< 0.0` or non-finite) progress bar.
+    pub fn progress_bar(&mut self, progress: f32) -> StyleBuilder<'_> {
+        ProgressBar::new(progress).show(self)
+    }
+
+    /// Indeterminate animated progress bar convenience helper.
+    pub fn progress_bar_indeterminate(&mut self) -> StyleBuilder<'_> {
+        ProgressBar::new(-1.0).indeterminate(true).show(self)
+    }
+
+    /// Animated vector loading spinner (`20x20` default, scales cleanly to custom `.w()`/`.h()`).
+    pub fn spinner(&mut self) -> StyleBuilder<'_> {
+        Spinner::new().show(self)
     }
 
     /// Compact pill badge (or `10x10` status dot when `text` is empty).
@@ -494,9 +670,23 @@ impl UiContext {
         mut render_item: impl FnMut(&mut UiContext, &ToastItem, Color) -> bool,
     ) {
         let now = self.elapsed_time_s();
+        self.ids.push_id("__toast_stack__");
+        let stack_id = self.ids.id("overlay");
+        self.ids.pop_id();
+
+        let stack_prev_rect = self.prev_rects.get(&stack_id).copied();
+        let hovered_stack = stack_prev_rect
+            .is_some_and(|r| self.pointer_pos.is_some_and(|[px, py]| r.contains(px, py)));
+        let dt_s = f64::from(self.last_dt_s().max(0.0));
+
         for item in &mut queue.items {
-            if item.created_at_s.is_none() {
-                item.created_at_s = Some(now);
+            match item.created_at_s {
+                None => item.created_at_s = Some(now),
+                Some(ref mut t0) if hovered_stack && item.duration_s > 0.0 => {
+                    // Pause auto-dismiss timer while the user hovers over the toast stack.
+                    *t0 = (*t0 + dt_s).min(now);
+                }
+                _ => {}
             }
         }
         queue.items.retain(|item| {
@@ -508,8 +698,18 @@ impl UiContext {
         if queue.items.is_empty() {
             return;
         }
-        if queue.items.iter().any(|item| item.duration_s > 0.0) {
-            self.has_active_toasts = true;
+        if !hovered_stack {
+            let mut earliest_rem: Option<f64> = None;
+            for item in &queue.items {
+                if item.duration_s > 0.0 {
+                    let elapsed = item.created_at_s.map_or(0.0, |t0| (now - t0).max(0.0));
+                    let rem = (item.duration_s - elapsed).max(0.001);
+                    earliest_rem = Some(earliest_rem.map_or(rem, |cur| cur.min(rem)));
+                }
+            }
+            if let Some(rem) = earliest_rem {
+                self.request_wake_in(rem);
+            }
         }
 
         let theme = self.theme;
@@ -517,15 +717,23 @@ impl UiContext {
         let vh = self.viewport_h;
         let max_w = queue.max_width.unwrap_or(320.0).max(180.0);
         let toast_w = (vw - 32.0).clamp(180.0, max_w);
-        let est_h = (queue.items.len() as f32) * 52.0 + 16.0;
+        let min_top_y = if self.has_csd_titlebar {
+            self.csd_titlebar_height.max(12.0) + 8.0
+        } else {
+            16.0
+        };
+        let measured_h = stack_prev_rect
+            .map(|r| r.h)
+            .filter(|&h| h > 1.0)
+            .unwrap_or((queue.items.len() as f32) * 52.0 + 16.0);
         let (pos_x, pos_y) = match queue.corner {
             ToastCorner::BottomRight => (
                 (vw - toast_w - 16.0).max(8.0),
-                (vh - est_h - 12.0).max(44.0),
+                (vh - measured_h - 12.0).max(min_top_y),
             ),
-            ToastCorner::TopRight => ((vw - toast_w - 16.0).max(8.0), 44.0),
-            ToastCorner::BottomLeft => (16.0, (vh - est_h - 12.0).max(44.0)),
-            ToastCorner::TopLeft => (16.0, 44.0),
+            ToastCorner::TopRight => ((vw - toast_w - 16.0).max(8.0), min_top_y),
+            ToastCorner::BottomLeft => (16.0, (vh - measured_h - 12.0).max(min_top_y)),
+            ToastCorner::TopLeft => (16.0, min_top_y),
         };
 
         let mut dismiss_ids: Vec<u64> = Vec::new();
@@ -533,8 +741,17 @@ impl UiContext {
         self.overlay(|ui| {
             for item in &queue.items {
                 ui.ids.push_u64(item.id);
+                let enter_t = ui
+                    .spring("__toast_enter__", 1.0, 320.0, 26.0)
+                    .clamp(0.0, 1.0);
                 let accent = queue.accent_color(item.level, &theme);
-                if render_item(ui, item, accent) {
+                let mut item_dismissed = false;
+                ui.col(|ui| {
+                    item_dismissed = render_item(ui, item, accent);
+                })
+                .opacity(enter_t.max(0.05))
+                .translate(0.0, (1.0 - enter_t) * 12.0);
+                if item_dismissed {
                     dismiss_ids.push(item.id);
                 }
                 ui.ids.pop_id();
@@ -660,5 +877,170 @@ impl UiContext {
             let _ = card;
             dismissed
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::draw::DrawCmd;
+
+    #[test]
+    fn progress_bar_custom_fill_track_and_style() {
+        let mut ui = UiContext::new();
+        let fill_col = Color::from_hex(0x10B981);
+        let track_col = Color::from_hex(0x1F2937);
+        let border_col = Color::from_hex(0x4B5563);
+        let box_style = BoxStyle::new().w(260.0);
+
+        ui.begin_frame(400.0, 200.0, 1.0);
+        ui.add(
+            ProgressBar::new(0.5)
+                .fill(fill_col)
+                .track_bg(track_col)
+                .track_bd(2.0, border_col)
+                .fill_h(14.0)
+                .fill_radius(3.0)
+                .style(&box_style),
+        );
+        ui.end_frame();
+
+        let pb_sem = ui
+            .semantics()
+            .iter()
+            .find(|n| n.role == Role::ProgressBar)
+            .expect("progress bar semantic node");
+        assert_eq!(pb_sem.value.as_deref(), Some("50%"));
+        assert!((pb_sem.bounds.w - 260.0).abs() < 0.5);
+        assert!((pb_sem.bounds.h - 16.0).abs() < 0.5);
+
+        let has_track = ui.draw_list().base_cmds.iter().any(|cmd| {
+            matches!(
+                cmd,
+                DrawCmd::Rect {
+                    bg,
+                    border_width,
+                    border_color,
+                    radius,
+                    ..
+                } if *bg == track_col
+                    && (*border_width - 2.0).abs() < 1e-4
+                    && *border_color == border_col
+                    && (*radius - 4.0).abs() < 1e-4
+            )
+        });
+        assert!(has_track, "expected custom track rect");
+
+        let has_fill = ui.draw_list().base_cmds.iter().any(|cmd| {
+            matches!(
+                cmd,
+                DrawCmd::Rect {
+                    rect,
+                    bg,
+                    radius,
+                    ..
+                } if *bg == fill_col
+                    && (*radius - 3.0).abs() < 1e-4
+                    && (rect.h - 14.0).abs() < 0.5
+            )
+        });
+        assert!(has_fill, "expected custom fill rect");
+    }
+
+    #[test]
+    fn progress_bar_indeterminate_and_shorthand() {
+        let mut ui = UiContext::new();
+        let fill_col = Color::from_hex(0xF59E0B);
+
+        ui.begin_frame(400.0, 200.0, 1.0);
+        ProgressBar::new(0.4)
+            .indeterminate(true)
+            .fill(fill_col)
+            .show(&mut ui);
+        ui.progress_bar(0.25);
+        ui.end_frame();
+
+        assert!(ui.has_active_animations());
+        let values: Vec<_> = ui
+            .semantics()
+            .iter()
+            .filter(|n| n.role == Role::ProgressBar)
+            .map(|n| n.value.clone())
+            .collect();
+        assert_eq!(
+            values,
+            vec![
+                Some(String::from("indeterminate")),
+                Some(String::from("25%")),
+            ]
+        );
+        let has_indet_fill = ui
+            .draw_list()
+            .base_cmds
+            .iter()
+            .any(|cmd| matches!(cmd, DrawCmd::Rect { bg, .. } if *bg == fill_col));
+        assert!(has_indet_fill);
+    }
+
+    #[test]
+    fn spinner_custom_color_size_thickness_segments_and_fg_tint() {
+        let mut ui = UiContext::new();
+        let col = Color::from_hex(0x38BDF8);
+        let tint = Color::from_hex(0xEF4444);
+
+        ui.begin_frame(400.0, 200.0, 1.0);
+        ui.add(
+            Spinner::new()
+                .color(col)
+                .size(32.0)
+                .thickness(4.0)
+                .speed(2.0)
+                .segments(16),
+        );
+        Spinner::default().segments(1).show(&mut ui);
+        Spinner::new().segments(100).show(&mut ui);
+        ui.spinner().fg(tint);
+        ui.end_frame();
+
+        let seg_cmds: Vec<_> = ui
+            .draw_list()
+            .base_cmds
+            .iter()
+            .filter_map(|cmd| match cmd {
+                DrawCmd::Segments { rect, segments, .. } => Some((*rect, segments)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(seg_cmds.len(), 4);
+
+        // Custom spinner: 32x32, 16 segments, thickness 4/32 = 0.125, custom RGB.
+        assert!((seg_cmds[0].0.w - 32.0).abs() < 0.5);
+        assert!((seg_cmds[0].0.h - 32.0).abs() < 0.5);
+        assert_eq!(seg_cmds[0].1.len(), 16);
+        assert!((seg_cmds[0].1[0].width - 0.125).abs() < 1e-4);
+        assert_eq!(
+            (
+                seg_cmds[0].1[0].color.r,
+                seg_cmds[0].1[0].color.g,
+                seg_cmds[0].1[0].color.b
+            ),
+            (col.r, col.g, col.b)
+        );
+
+        // Segment count clamped to 4..=32.
+        assert_eq!(seg_cmds[1].1.len(), 4);
+        assert_eq!(seg_cmds[2].1.len(), 32);
+
+        // Shorthand ui.spinner().fg(tint) preserves 20x20, 12 segments, and applies fg tint.
+        assert!((seg_cmds[3].0.w - 20.0).abs() < 0.5);
+        assert_eq!(seg_cmds[3].1.len(), 12);
+        assert_eq!(
+            (
+                seg_cmds[3].1[0].color.r,
+                seg_cmds[3].1[0].color.g,
+                seg_cmds[3].1[0].color.b
+            ),
+            (tint.r, tint.g, tint.b)
+        );
     }
 }

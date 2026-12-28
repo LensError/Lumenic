@@ -3,8 +3,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use crate::os::Waker;
-use crate::ui::types::Error;
+use lumenic_core::{Error, Waker};
 
 /// Hardened frame, message, and handshake byte limits enforced by `WsClient`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +46,7 @@ mod rfc6455 {
     use std::io::{self, Read};
 
     use super::WsMessage;
-    use crate::ui::types::Error;
+    use lumenic_core::Error;
 
     const WS_GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     pub const OPCODE_CONT: u8 = 0x0;
@@ -456,8 +455,8 @@ mod native_transport {
         OPCODE_BINARY, OPCODE_CLOSE, OPCODE_TEXT,
     };
     use super::{WsLimits, WsMessage};
-    use crate::os::Waker;
-    use crate::ui::types::Error;
+    use lumenic_core::Error;
+    use lumenic_core::Waker;
 
     struct ParsedWsUrl {
         tls: bool,
@@ -840,8 +839,8 @@ mod wasm_transport {
     use web_sys::{BinaryType, CloseEvent, ErrorEvent, MessageEvent, WebSocket};
 
     use super::WsMessage;
-    use crate::os::Waker;
-    use crate::ui::types::Error;
+    use lumenic_core::Error;
+    use lumenic_core::Waker;
 
     pub struct WasmWsHandle {
         ws: WebSocket,

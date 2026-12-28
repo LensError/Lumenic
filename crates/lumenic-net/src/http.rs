@@ -2,8 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::os::Waker;
-use crate::ui::types::Error;
+use lumenic_core::{Error, Waker};
 
 /// HTTP request method supported by [`HttpClient`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,7 +291,7 @@ pub(crate) mod http_wire {
     use std::io::{BufRead, Read};
 
     use super::{HttpLimits, HttpMethod, HttpRequest, HttpResponse};
-    use crate::ui::types::Error;
+    use lumenic_core::Error;
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct ParsedHttpUrl {
@@ -724,7 +723,7 @@ mod native_transport {
 
     use super::http_wire::{encode_request, parse_http_url, read_response, resolve_redirect_url};
     use super::{HttpMethod, HttpRequest, HttpResponse};
-    use crate::ui::types::Error;
+    use lumenic_core::Error;
 
     enum NativeStream {
         Plain(TcpStream),
@@ -867,8 +866,8 @@ mod wasm_transport {
     use web_sys::{Event, XmlHttpRequest};
 
     use super::{HttpRequest, HttpResponse};
-    use crate::os::Waker;
-    use crate::ui::types::Error;
+    use lumenic_core::Error;
+    use lumenic_core::Waker;
 
     pub struct WasmHttpKeepalive {
         _xhr: XmlHttpRequest,
@@ -987,7 +986,7 @@ mod tests {
     use super::HttpClient;
     use super::{HttpLimits, HttpMethod, HttpRequest};
     #[cfg(feature = "network")]
-    use crate::os::Waker;
+    use lumenic_core::Waker;
 
     #[test]
     fn url_parser_and_header_injection_rejected() {

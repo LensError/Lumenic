@@ -46,8 +46,10 @@ pub struct TableState {
     pub sort_asc: bool,
     /// Current per-column widths persisted across drag resizes.
     pub col_widths: Vec<f32>,
-    /// Currently selected row index, if any.
+    /// Currently selected row index (or primary anchor row in multi-select mode), if any.
     pub selected_row: Option<usize>,
+    /// Multi-row selection set populated when `Ctrl`-clicking or `Shift`-clicking rows.
+    pub selected_rows: Vec<usize>,
     /// Optional header row height override in logical points (defaults to `32.0`).
     pub header_height: Option<f32>,
     /// Optional body row height override in logical points (defaults to `30.0`).
@@ -70,43 +72,19 @@ impl UiContext {
         let ordinal = self
             .container_stack
             .last()
-            .map_or(0, |&p| self.nodes[p].children.len());
+            .map_or(0, |&p| self.nodes[p].child_count as usize);
         self.ids.push_u64(ordinal as u64);
         let id = self.ids.id("sparkline");
         self.ids.pop_id();
 
-        let idx = self.alloc_node(
-            LayoutNode {
-                id,
-                role: Role::Label,
-                kind: AxisKind::Leaf,
-                style: Style {
-                    fg: Some(self.theme.primary),
-                    ..Style::default()
-                },
-                label: String::from("Sparkline"),
-                semantic_value: None,
-                text: None,
-                rich_spans: None,
-                rich_links: Vec::new(),
-                sparkline_samples: Some(samples.to_vec()),
-                image_tex: None,
-                viewport_data: None,
-                is_scroll: false,
-                scroll_offset_y: 0.0,
-                focusable: false,
-                hit_testable: false,
-                enabled: true,
-                is_overlay: false,
-                children: Vec::new(),
-                intrinsic_w: 180.0,
-                intrinsic_h: 40.0,
-                content_w: 180.0,
-                content_h: 40.0,
-                rect: Rect::ZERO,
-            },
-            true,
-        );
+        let mut node = LayoutNode::new_leaf(id, Role::Label, String::from("Sparkline"));
+        node.style.fg = Some(self.theme.primary);
+        node.payload = NodePayload::Sparkline(samples.to_vec());
+        node.intrinsic_w = 180.0;
+        node.intrinsic_h = 40.0;
+        node.content_w = 180.0;
+        node.content_h = 40.0;
+        let idx = self.alloc_node(node, true);
 
         StyleBuilder {
             ui: self,
@@ -221,6 +199,45 @@ impl UiContext {
         }
     }
 
+    /// Virtualized variable-height scrollable list backed by a caller-cached cumulative height
+    /// prefix slice (`prefix.len() == count + 1`, `prefix[0] == 0.0`) for strict `O(log N)` frames.
+    pub fn vlist_dynamic_prefix(
+        &mut self,
+        id_label: &str,
+        prefix: &[f32],
+        mut row_fn: impl FnMut(&mut UiContext, usize),
+    ) -> StyleBuilder<'_> {
+        let scroll_id = self.ids.id(id_label);
+        let scroll_y = self
+            .scroll_states
+            .get(&scroll_id)
+            .map_or(0.0, |s| s.spring.value.max(0.0));
+        let fallback_h = self.viewport_h.max(240.0);
+        let viewport_h = self.prev_rects.get(&scroll_id).map_or(fallback_h, |r| {
+            if r.h > 1.0 {
+                r.h
+            } else {
+                fallback_h
+            }
+        });
+
+        let (start, end) = vlist_range_binary_search(prefix, scroll_y, viewport_h);
+        let top_h = prefix.get(start).copied().unwrap_or(0.0);
+        let total_h = prefix.last().copied().unwrap_or(0.0);
+        let bottom_h = (total_h - prefix.get(end).copied().unwrap_or(total_h)).max(0.0);
+
+        self.scroll(id_label, |ui| {
+            emit_vlist_spacer(ui, "__vlist_top__", top_h);
+            for i in start..end {
+                let rh = (prefix[i + 1] - prefix[i]).max(1.0);
+                ui.ids.push_u64(i as u64);
+                ui.col(|ui| row_fn(ui, i)).h(rh);
+                ui.ids.pop_id();
+            }
+            emit_vlist_spacer(ui, "__vlist_bottom__", bottom_h);
+        })
+    }
+
     /// Embedded custom 2D/3D viewport backed by `Canvas2D` primitives and a persistent `Scene3D` graph.
     ///
     /// # Applicable Modifiers
@@ -247,40 +264,17 @@ impl UiContext {
         f(&mut canvas, scene);
         let snapshot = scene.snapshot();
 
-        let idx = self.alloc_node(
-            LayoutNode {
-                id,
-                role: Role::Viewport,
-                kind: AxisKind::Leaf,
-                style: Style {
-                    radius: self.theme.radius,
-                    border_width: 1.0,
-                    border_color: self.theme.border,
-                    ..Style::default()
-                },
-                label: String::from(id_label),
-                semantic_value: None,
-                text: None,
-                rich_spans: None,
-                rich_links: Vec::new(),
-                sparkline_samples: None,
-                image_tex: None,
-                viewport_data: Some((canvas.cmds, snapshot)),
-                is_scroll: false,
-                scroll_offset_y: 0.0,
-                focusable: false,
-                hit_testable: true,
-                enabled: true,
-                is_overlay: false,
-                children: Vec::new(),
-                intrinsic_w: 320.0,
-                intrinsic_h: 200.0,
-                content_w: 320.0,
-                content_h: 200.0,
-                rect: Rect::ZERO,
-            },
-            true,
-        );
+        let mut node = LayoutNode::new_leaf(id, Role::Viewport, String::from(id_label));
+        node.style.radius = self.theme.radius;
+        node.style.border_width = 1.0;
+        node.style.border_color = self.theme.border;
+        node.payload = NodePayload::Viewport(Box::new((canvas.cmds, snapshot)));
+        node.hit_testable = true;
+        node.intrinsic_w = 320.0;
+        node.intrinsic_h = 200.0;
+        node.content_w = 320.0;
+        node.content_h = 200.0;
+        let idx = self.alloc_node(node, true);
 
         StyleBuilder {
             ui: self,
@@ -407,10 +401,9 @@ impl UiContext {
             self.ids.pop_id();
             sid
         };
-        let scroll_y = self
-            .scroll_states
-            .get(&scroll_id)
-            .map_or(0.0, |s| s.spring.value.max(0.0));
+        let (scroll_x, scroll_y) = self.scroll_states.get(&scroll_id).map_or((0.0, 0.0), |s| {
+            (s.spring_x.value.max(0.0), s.spring.value.max(0.0))
+        });
         let fallback_h = 220.0_f32;
         let viewport_h = self.prev_rects.get(&scroll_id).map_or(fallback_h, |r| {
             if r.h > 1.0 {
@@ -428,9 +421,11 @@ impl UiContext {
 
         let mut clicked_sort: Option<usize> = None;
         let mut clicked_row: Option<usize> = None;
+        let mut kb_row_move: Option<isize> = None;
+        let last_mods = self.last_modifiers;
 
         let mut builder = self.container_with_id(AxisKind::Col, id_label, id, |ui| {
-            // Sticky header row outside scroll container.
+            // Sticky header row outside scroll container, horizontally synced with body scroll_x.
             ui.row(|ui| {
                 for (c_idx, col) in columns.iter().enumerate() {
                     let cw = state.col_widths[c_idx];
@@ -463,40 +458,22 @@ impl UiContext {
                         let resize_id = resize_ids[c_idx];
                         let res_active =
                             ui.hovered_id == Some(resize_id) || ui.pressed_id == Some(resize_id);
-                        ui.alloc_node(
-                            LayoutNode {
-                                id: resize_id,
-                                role: Role::SplitDivider,
-                                kind: AxisKind::Leaf,
-                                style: Style {
-                                    width: Some(5.0),
-                                    height: Some(hdr_h),
-                                    bg: Some(if res_active { primary } else { divider_col }),
-                                    ..Style::default()
-                                },
-                                label: format!("ColResize_{c_idx}"),
-                                semantic_value: Some(format!("{cw:.0}")),
-                                text: None,
-                                rich_spans: None,
-                                rich_links: Vec::new(),
-                                sparkline_samples: None,
-                                image_tex: None,
-                                viewport_data: None,
-                                is_scroll: false,
-                                scroll_offset_y: 0.0,
-                                focusable: false,
-                                hit_testable: true,
-                                enabled: !disabled_prev,
-                                is_overlay: false,
-                                children: Vec::new(),
-                                intrinsic_w: 5.0,
-                                intrinsic_h: hdr_h,
-                                content_w: 5.0,
-                                content_h: hdr_h,
-                                rect: Rect::ZERO,
-                            },
-                            true,
+                        let mut rnode = LayoutNode::new_leaf(
+                            resize_id,
+                            Role::SplitDivider,
+                            format!("ColResize_{c_idx}"),
                         );
+                        rnode.style.width = Some(5.0);
+                        rnode.style.height = Some(hdr_h);
+                        rnode.style.bg = Some(if res_active { primary } else { divider_col });
+                        rnode.semantic_value = Some(format!("{cw:.0}"));
+                        rnode.hit_testable = true;
+                        rnode.enabled = !disabled_prev;
+                        rnode.intrinsic_w = 5.0;
+                        rnode.intrinsic_h = hdr_h;
+                        rnode.content_w = 5.0;
+                        rnode.content_h = hdr_h;
+                        ui.alloc_node(rnode, true);
                     } else if div_w > 0.0 {
                         ui.vdivider().h(hdr_h).bg(divider_col);
                     }
@@ -504,20 +481,29 @@ impl UiContext {
                 }
             })
             .min_w(total_w)
+            .offset(-scroll_x, 0.0)
             .bg(surface_alt)
             .bd_bottom(1.0, border);
 
-            // Virtualized scrollable body.
-            ui.scroll("__tbl_body__", |ui| {
+            // Virtualized 2D-scrollable body.
+            ui.scroll_xy("__tbl_body__", |ui| {
                 emit_vlist_spacer(ui, "__tbl_top__", top_h);
                 for r_idx in start..end {
                     ui.ids.push_u64(r_idx as u64);
                     let row_id = ui.ids.id("__tbl_row__");
                     let _ = ui.ids.register_interactive(row_id);
+                    if !disabled_prev && ui.focused_id == Some(row_id) {
+                        match ui.last_key_pressed {
+                            Some(Key::Down) => kb_row_move = Some(1),
+                            Some(Key::Up) => kb_row_move = Some(-1),
+                            _ => {}
+                        }
+                    }
                     let prev_row_rect = ui.prev_rects.get(&row_id).copied();
                     let ptr_in_row = prev_row_rect
                         .is_some_and(|r| ui.pointer_pos.is_some_and(|p| r.contains(p[0], p[1])));
-                    let is_sel = state.selected_row == Some(r_idx);
+                    let is_sel =
+                        state.selected_row == Some(r_idx) || state.selected_rows.contains(&r_idx);
                     let row_hovered =
                         !disabled_prev && (ui.hovered_id == Some(row_id) || ptr_in_row);
                     let row_bg = if is_sel {
@@ -550,6 +536,7 @@ impl UiContext {
                         });
                     let row_idx_node = row_b.node_idx;
                     row_b.ui.nodes[row_idx_node].hit_testable = !disabled_prev;
+                    row_b.ui.nodes[row_idx_node].focusable = !disabled_prev;
                     row_b = row_b
                         .min_w(total_w)
                         .h(row_h)
@@ -557,7 +544,8 @@ impl UiContext {
                         .bd_bottom(1.0, Color::rgba(border.r, border.g, border.b, 70));
                     let row_clicked = !disabled_prev
                         && (row_b.clicked()
-                            || (row_b.ui.clicked_id.is_some()
+                            || (!row_b.ui.click_consumed
+                                && row_b.ui.clicked_id.is_some()
                                 && ptr_in_row
                                 && row_b.ui.just_pressed_pos.is_some_and(|jp| {
                                     prev_row_rect.is_some_and(|r| r.contains(jp[0], jp[1]))
@@ -585,7 +573,41 @@ impl UiContext {
             sort_changed = true;
         }
         if let Some(r_idx) = clicked_row {
-            state.selected_row = Some(r_idx);
+            let accel = last_mods.ctrl || last_mods.super_key;
+            if last_mods.shift {
+                let anchor = state.selected_row.unwrap_or(r_idx);
+                let lo = anchor.min(r_idx);
+                let hi = anchor.max(r_idx);
+                state.selected_rows = (lo..=hi).collect();
+                state.selected_row = Some(r_idx);
+            } else if accel {
+                if let Some(pos) = state.selected_rows.iter().position(|&r| r == r_idx) {
+                    state.selected_rows.remove(pos);
+                    if state.selected_row == Some(r_idx) {
+                        state.selected_row = state.selected_rows.last().copied();
+                    }
+                } else {
+                    if let Some(prev) = state.selected_row {
+                        if !state.selected_rows.contains(&prev) {
+                            state.selected_rows.push(prev);
+                        }
+                    }
+                    state.selected_rows.push(r_idx);
+                    state.selected_row = Some(r_idx);
+                }
+            } else {
+                state.selected_row = Some(r_idx);
+                state.selected_rows.clear();
+                state.selected_rows.push(r_idx);
+            }
+        } else if let Some(delta) = kb_row_move {
+            if row_count > 0 {
+                let cur = state.selected_row.unwrap_or(0) as isize;
+                let next = (cur + delta).clamp(0, (row_count - 1) as isize) as usize;
+                state.selected_row = Some(next);
+                state.selected_rows.clear();
+                state.selected_rows.push(next);
+            }
         }
 
         builder = builder.bg(surface).bd(1.0, border).r(radius).clip();
@@ -613,7 +635,7 @@ impl UiContext {
         let ordinal = self
             .container_stack
             .last()
-            .map_or(0, |&p| self.nodes[p].children.len());
+            .map_or(0, |&p| self.nodes[p].child_count as usize);
         self.ids.push_u64(ordinal as u64);
         let id = self.ids.id("__svg_icon__");
         self.ids.pop_id();
@@ -629,14 +651,14 @@ impl UiContext {
             svg_fg_tint: true,
             ..Style::default()
         };
-        node.viewport_data = Some((
+        node.payload = NodePayload::Viewport(Box::new((
             c.cmds,
             SceneSnapshot {
                 camera: Camera3D::default(),
                 draws: Vec::new(),
                 msaa_samples: 4,
             },
-        ));
+        )));
         node.intrinsic_w = sz;
         node.intrinsic_h = sz;
         node.content_w = sz;
@@ -656,7 +678,7 @@ impl UiContext {
         let ordinal = self
             .container_stack
             .last()
-            .map_or(0, |&p| self.nodes[p].children.len());
+            .map_or(0, |&p| self.nodes[p].child_count as usize);
         self.ids.push_u64(ordinal as u64);
         let id = self.ids.id("__svg_icon__");
         self.ids.pop_id();
@@ -672,14 +694,14 @@ impl UiContext {
             svg_fg_tint: true,
             ..Style::default()
         };
-        node.viewport_data = Some((
+        node.payload = NodePayload::Viewport(Box::new((
             c.cmds,
             SceneSnapshot {
                 camera: Camera3D::default(),
                 draws: Vec::new(),
                 msaa_samples: 4,
             },
-        ));
+        )));
         node.intrinsic_w = sz;
         node.intrinsic_h = sz;
         node.content_w = sz;

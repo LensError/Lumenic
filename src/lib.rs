@@ -34,8 +34,9 @@
 //! ## Architecture & Core Types
 //! - **Entrypoint & Windowing:** [`run`], [`WindowConfig`], [`LoopMode`], [`Decorations`], [`App`] (window controls, `request_attention` / `clear_attention`, popovers, texture upload/destroy, `pick_file` / `save_file` / `pick_folder`), [`PopoverId`], [`CsdAction`], [`Waker`].
 //! - **Offscreen / Embedded GPU Host (Native):** [`OffscreenHost`], [`OffscreenSurface`], [`OffscreenSurfaceConfig`], [`OffscreenSurfaceId`] (multi-surface OpenGL 3.3 Core FBO host without a `winit` event loop, zero-copy Windows `WGL_NV_DX_interop2` D3D11 texture interop, zero-allocation RGBA readback, deterministic `Drop` teardown).
-//! - **Layout & Styling:** [`UiContext`] (flex containers, split panes, virtualized lists, `table` / `data_grid`, `tabs` / `segmented_control`, `collapsing_header` / `tree_view`, `radio` / `radio_group`, `toggle` / `checkbox`, `slider` / `range_slider`, `number_input`, `color_picker`, `input` / `password_input` / `textarea`, `dropdown` / `dropdown_styled` / `dropdown_with` / `combobox` / `combobox_styled` / `combobox_with`, `context_menu`, `modal`, `progress_bar`, `spinner`, `badge`, `toasts`, `sparkline`, `viewport`), [`StyleBuilder`], [`ButtonResponse`], [`RichResponse`], [`DropdownStyle`], [`TableColumn`], [`TableState`], [`ToastQueue`], [`ToastItem`], [`ToastLevel`], [`Theme`], [`Color`], [`Rect`], [`RectShape`], [`Span`].
-//! - **Text Editing:** [`TextEditState`] (UTF-8 gap buffer with grapheme cursor, selection, clipboard, IME preedit, and [`History`] undo/redo).
+//! - **Layout & Styling:** [`UiContext`] (flex/grid containers, `scroll`/`hscroll`/`scroll_xy`, in-UI `drag_source`/`drop_target`, `menu_bar`/`submenu`, split panes, virtualized lists, `table` / `data_grid`, `tabs` / `tabs_closable` / `segmented_control`, `collapsing_header` / `tree_view`, `radio` / `radio_group`, `toggle` / `checkbox`, `slider` / `range_slider`, `number_input`, `color_picker`, `input` / `password_input` / `textarea`, `dropdown` / `combobox`, `context_menu`, `modal`, `progress_bar`, `spinner`, `badge`, `toasts`, `sparkline`, `viewport`), [`BoxStyle`], [`StyleBuilder`], [`ButtonResponse`], [`TextInputResponse`], [`RichResponse`], typed configure-before-build widgets ([`Button`], [`Toggle`], [`Checkbox`], [`Radio`], [`Slider`], [`RangeSlider`], [`NumberInput`], [`TextInput`], [`TextArea`], [`SplitPane`], [`Dropdown`], [`Combobox`], [`ColorPicker`]), [`DropdownStyle`], [`TableColumn`], [`TableState`], [`ToastQueue`], [`ToastItem`], [`ToastLevel`], [`Theme`], [`Color`], [`Rect`], [`RectShape`], [`Span`].
+//! - **Widget Trait & Extended Widgets:** [`Widget`] + [`UiContext::add`] for third-party widgets. Overlays: [`Popover`], [`Drawer`], [`CommandPalette`] ([`fuzzy_match`]). Forms: [`SearchInput`], [`FormField`], [`Chip`], [`MultiSelect`], [`TagInput`], [`Alert`], [`InlineEdit`]. Navigation: [`Breadcrumb`], [`Pagination`], [`Stepper`], [`DatePicker`] / [`TimePicker`] over pure-std [`CalendarDate`] / [`TimeOfDay`]. Creative: [`Knob`], [`XyPad`]. Data: [`LineChart`], [`BarChart`], [`VirtualTree`] (100k+ rows), [`DockArea`] over [`DockTree`]. Every composite widget takes a matching `*Style` struct whose `None` fields inherit from [`Theme`].
+//! - **Text Editing:** [`TextEditState`] (UTF-8 gap buffer with grapheme cursor, exact `cosmic-text` hit-testing, selection, clipboard, IME preedit, and delta undo/redo).
 //! - **2D & 3D Viewports:** [`Canvas2D`], [`Scene3D`], [`Camera3D`], [`MeshData`], [`Vertex3D`], [`Material`], [`Transform3D`], [`MeshId`], [`NodeId`], [`TextureId`], [`TextureFilter`].
 //! - **Sandboxed Storage & Networking:** [`SafeDir`], [`StorageMode`], [`DebouncedSaver`], [`DialogHandle`], [`HttpClient`], [`HttpRequest`], [`HttpResponse`], [`HttpHandle`], [`HttpLimits`], [`HttpMethod`], [`WsClient`], [`WsMessage`], [`WsLimits`].
 //! - **Inspection & Automation:** [`inspect_to_files`], [`InspectOptions`], [`run_mcp_stdio`], [`McpServer`], [`PerfStats`].
@@ -62,12 +63,12 @@
 //! - `ui_scroll`: Scrolls by `"dx"`, `"dy"` (optional target `"label"`, `"id"`, or `"x"`/`"y"` to position cursor first).
 //! - `ui_set_theme`: Switches active theme (`"theme": "dark" | "light"`, plus optional `"background"`, `"surface"`, `"primary"` hex strings and `"radius"`).
 //! - `ui_step_frames`: Advances physics and UI frames (`"count": 1..=1000`, `"dt": 0.016`).
-//! - `ui_perf`: Returns frame/layout/render timings, draw calls, SDF instance count, bump arena usage, and glyph atlas occupancy.
+//! - `ui_perf`: Returns frame/layout/render timings, draw calls, SDF instance count, layout pool usage, and glyph atlas occupancy.
 //! - `ui_close`: Requests clean application exit (`{"closing":true}`).
 
 mod gfx;
 mod os;
-/// System utilities (bump arena, hierarchical widget IDs, history, panic flush, sandboxed storage, and MCP tooling).
+/// System utilities (hierarchical widget IDs, history, panic flush, sandboxed storage, and MCP tooling).
 pub mod sys;
 /// Core immediate-mode UI types, context, layout engine, and composable widgets.
 pub mod ui;
@@ -87,21 +88,41 @@ pub use gfx::viewport::{
 pub use os::dialogs::{DialogHandle, FileDialogRequest};
 pub use os::http::{HttpClient, HttpHandle, HttpLimits, HttpMethod, HttpRequest, HttpResponse};
 pub use os::ws::{WsClient, WsLimits, WsMessage};
+pub use os::{attach_cli_console_if_needed, run, App, TrayConfig, TrayEvent, TrayMenuItem, Waker};
 #[cfg(not(target_arch = "wasm32"))]
 pub use os::{OffscreenHost, OffscreenSurface, OffscreenSurfaceConfig, OffscreenSurfaceId};
-pub use os::{attach_cli_console_if_needed, run, App, TrayConfig, TrayEvent, TrayMenuItem, Waker};
-pub use sys::arena::FrameArena;
 pub use sys::history::History;
 pub use sys::id::{IdStack, WidgetId};
 pub use sys::mcp::{run_mcp_stdio, McpServer};
 pub use sys::panic_flush::{register_panic_flush, run_panic_flush_callbacks};
 pub use sys::sandbox::{DebouncedSaver, SafeDir, StorageMode};
 pub use ui::{
-    vlist_range_binary_search, Align, ButtonResponse, Camera3D, Color, CsdAction, CsdStyle,
-    CursorIcon, Decorations, DrawCmd, DrawList, DropdownStyle, Error, GestureResponse, Gradient,
-    ImageFit, Justify, Key, LoopMode, MeshId, Modifiers, NodeId, OwnedSpan, PerfStats,
-    PointerButton, PopoverId, Rect, RectShape, RichResponse, Role, SemanticNode, Span, SpanKind,
-    StyleBuilder, TableColumn, TableState, TextAlign, TextEditState, TextureId, Theme,
-    ToastCloseStyle, ToastCorner, ToastItem, ToastLevel, ToastQueue, ToastStyle, UiContext,
-    WindowConfig,
+    fuzzy_match, Alert, AlertLevel, AlertResponse, AlertStyle, Breadcrumb, BreadcrumbStyle,
+    CalendarDate, Chip, ChipResponse, ChipStyle, CommandItem, CommandPalette, CommandPaletteStyle,
+    DatePicker, DatePickerStyle, Drawer, DrawerSide, DrawerStyle, FieldState, FormField,
+    FormFieldStyle, FuzzyMatch, InlineEdit, InlineEditResponse, InlineEditStyle, MultiSelect,
+    Pagination, PaginationStyle, Popover, PopoverPlacement, PopoverStyle, SearchInput,
+    SearchInputResponse, SearchInputStyle, StepStatus, Stepper, StepperStyle, TagInput, TimeOfDay,
+    TimePicker,
 };
+pub use ui::{
+    vlist_range_binary_search, Accordion, Align, BoxStyle, Button, ButtonResponse, Camera3D,
+    Checkbox, CollapsingHeader, CollapsingStyle, Color, ColorPicker, ColorPickerStyle, Combobox,
+    CsdAction, CsdStyle, CursorIcon, Decorations, DragGhostStyle, DragPayload, DrawCmd, DrawList,
+    Dropdown, DropdownStyle, Error, GestureResponse, Gradient, ImageFit, Justify, Key, Keybind,
+    KeybindChord, LoopMode, MenuBar, MenuBarScope, MenuScope, MenuStyle, MeshId, Modal, Modifiers,
+    NodeId, NumberInput, Numeric, OwnedSpan, PerfStats, PointerButton, PopoverId, ProgressBar,
+    Radio, RadioGroup, RangeSlider, Rect, RectShape, RichResponse, Role, SegmentedControl,
+    SemanticNode, Slider, Span, SpanKind, Spinner, SplitPane, StrokeSegment, StyleBuilder,
+    TabResponse, TableColumn, TableState, Tabs, TabsStyle, TextAlign, TextArea, TextEditState,
+    TextInput, TextInputResponse, TextureId, Theme, ToastCloseStyle, ToastCorner, ToastItem,
+    ToastLevel, ToastQueue, ToastStyle, Toggle, TooltipStyle, TreeNode, TreeStyle, UiContext,
+    Widget, WindowConfig,
+};
+pub use ui::{
+    BarChart, ChartResponse, ChartSeries, ChartStyle, DockArea, DockAxis, DockNode, DockResponse,
+    DockStyle, DockTree, DockZone, Knob, KnobStyle, LineChart, TabId, VirtualTree, VirtualTreeItem,
+    VirtualTreeState, XyPad, XyPadStyle,
+};
+#[cfg(feature = "markdown")]
+pub use ui::{CodeBlock, Markdown, MarkdownStyle, SyntaxPalette};

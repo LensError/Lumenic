@@ -4,14 +4,14 @@ Cross-platform immediate-mode UI and application runtime in Rust targeting Windo
 
 Lumenic combines a 2-pass flex/grid layout engine, fluent `StyleBuilder` customization, an instanced SDF OpenGL renderer, dynamic `cosmic-text` glyph shaping, batched `Canvas2D` + custom GLSL passes, a depth-buffered forward `Scene3D` pipeline, sandboxed storage, non-blocking HTTP/WebSocket clients, and built-in headless/live MCP inspection in a single crate.
 
-> **Status:** `0.1.0` (pre-1.0; public APIs may evolve across minor releases). Requires OpenGL 3.3 Core, OpenGL ES 3.0, or WebGL 2.
+> **Status:** `0.2.0` (pre-1.0; public APIs may evolve across minor releases). Requires OpenGL 3.3 Core, OpenGL ES 3.0, or WebGL 2.
 
 ## Design Principles
 
-- **Unopinionated Styling:** No preset widget themes or baked-in design systems. `Theme` is a plain `Copy` struct of color and metric tokens (`Theme::dark()`, `Theme::light()`, or custom), and every node/widget accepts `StyleBuilder` overrides (box-model padding/margin, flex alignment and distribution, per-corner radii, linear/radial gradients, state modifiers, 2D transforms, sticky positioning, and cursor icons).
-- **Strict Crate Encapsulation:** Public APIs expose only Lumenic types (`UiContext`, `App`, `WindowConfig`, `Theme`, `Color`, `Key`, `TextureId`, `MeshId`, `NodeId`, `Camera3D`, `Error`). Underlying crates (`winit`, `glutin`, `glow`, `cosmic-text`, `rustls`, `rfd`, `arboard`, `gltf`) remain behind internal module boundaries.
-- **Minimal Dependency & Safety Footprint:** Built without `tokio`, `serde`, or `wgpu`. `#![forbid(unsafe_code)]` is enforced in `ui/`, `gfx/`, and `sys/` (with `unsafe` quarantined to `os/` platform bindings and `sys/arena.rs`).
-- **Event-Driven Idle & Pixel Snapping:** `LoopMode::Idle` returns to `ControlFlow::Wait` once springs settle (`CursorMoved` skips redraws unless hover changes, a drag is active, or `cursor_glow` is enabled). `LoopMode::FixedTimestep` drives continuous 2D/3D viewports. Layout edges and glyph baselines snap to physical pixels across fractional DPI scales (100%, 125%, 150%, 200%).
+- **Unopinionated Styling & Typed Builders:** No preset widget themes or baked-in design systems. `Theme` is a plain `Copy` struct of color and metric tokens (`Theme::dark()`, `Theme::light()`, or custom), `BoxStyle` provides reusable style tokens via `.apply(&style)`, and complex widgets offer typed configure-before-build structs (`Slider`, `RangeSlider`, `NumberInput<T>`, `Checkbox`, `Toggle`, `Radio`, `TextInput`, `TextArea`, `SplitPane`, `Dropdown`, `Combobox`, `CodeBlock`, `ColorPicker`, plus `Popover`, `Drawer`, `CommandPalette`, `SearchInput`, `FormField`, `MultiSelect`, `TagInput`, `Alert`, `InlineEdit`, `Breadcrumb`, `Pagination`, `Stepper`, `DatePicker`, `TimePicker`, `Knob`, `XyPad`, `LineChart`, `BarChart`, `VirtualTree`, `DockArea`) alongside concise `UiContext` shorthands. Every composite widget exposes a `*Style` struct for sub-part styling, and third-party widgets plug in through the `Widget` trait (`ui.add(widget)`).
+- **Strict Crate Encapsulation:** Public APIs expose only Lumenic types (`UiContext`, `App`, `WindowConfig`, `Theme`, `Color`, `Key`, `TextureId`, `MeshId`, `NodeId`, `Camera3D`, `Error`). Underlying crates (`winit`, `glutin`, `glow`, `cosmic-text`, `rustls`, `rfd`, `arboard`, `gltf`, `accesskit`) remain behind internal module boundaries.
+- **Minimal Dependency & Safety Footprint:** Built without `tokio`, `serde`, or `wgpu`. `#![forbid(unsafe_code)]` is enforced across `lumenic-core`, `lumenic-net`, `lumenic-md`, `ui/`, `gfx/`, and `sys/` (with `unsafe` quarantined strictly to `os/` platform/GL bindings).
+- **Event-Driven Idle & Pixel Snapping:** `LoopMode::Idle` returns to `ControlFlow::Wait` once springs settle (`CursorMoved` skips redraws unless hover changes, a drag is active, or `cursor_glow` is enabled) and schedules one-shot `ControlFlow::WaitUntil` wakes for caret blinking, tooltip delays, and toast expiry. `LoopMode::FixedTimestep` drives continuous 2D/3D viewports. Layout edges and glyph baselines snap to physical pixels across fractional DPI scales (100%, 125%, 150%, 200%).
 
 
 ## Quick Start
@@ -20,7 +20,7 @@ Add `lumenic` to `Cargo.toml`:
 
 ```toml
 [dependencies]
-lumenic = "0.1"
+lumenic = "0.2"
 ```
 
 Minimal application:
@@ -68,19 +68,22 @@ fn main() -> Result<(), lumenic::Error> {
 
 ## Architecture & Capabilities
 
-- **Rendering (`gfx/`):** Unified `#version 300 es` / OpenGL 3.3 Core instanced SDF shader (rounded rects with independent 4-corner radii, linear/radial gradients, borders, drop shadows, Dual-Kawase frosted `glass`, sparklines, and pointer ripples), `cosmic-text` dynamic glyph atlas with an embedded `< 45 KB` subsetted fallback font + runtime `register_font`, `Canvas2D` vector/SVG/custom-GLSL/instanced passes, and forward depth-buffered `Scene3D`.
-- **Layout & Widgets (`ui/`):** 2-pass flex + responsive `grid`/`grid_auto` layout, deferred overlay pass, `interact` gesture recognizer, spring/tween/FLIP animations, virtualized lists (`vlist`, `vlist_dynamic`), split panes, tables, tabs, markdown + syntax-highlighted code blocks, gap-buffer `TextEditState` with IME + undo/redo, and `toasts`.
-- **Platform & I/O (`os/`, `sys/`):** `SafeDir` path-traversal/symlink sandbox with atomic writes (`localStorage` on `wasm32`), worker-threaded native file dialogs waking via `Waker`, `HttpClient` and RFC 6455 `WsClient`, browser URL routing (`app.route()`, `app.navigate(...)`), and panic-hook flush callbacks.
+- **Workspace Crates:** `lumenic-core` (zero-dependency types, IDs, springs, gap-buffer `TextEditState`, `Waker`), `lumenic-net` (bounded HTTP/1.1 + RFC 6455 WebSocket clients), `lumenic-md` (optional zero-dependency Markdown parser + syntax highlighter), and the root `lumenic` facade crate.
+- **Rendering (`gfx/`):** Unified `#version 300 es` / OpenGL 3.3 Core instanced SDF shader (rounded/beveled/hexagon/squircle rects, linear/radial gradients, borders, drop shadows, Dual-Kawase frosted `glass`, `DrawCmd::Segments` vector strokes, sparklines, and pointer ripples), `cosmic-text` dynamic glyph atlas with exact layout hit-testing and `< 45 KB` subsetted fallback font + runtime `register_font`, `Canvas2D` vector/SVG/custom-GLSL/instanced passes, and forward depth-buffered `Scene3D`.
+- **Layout & Widgets (`ui/`):** 2-pass flex (`grow`/`shrink`/`row_wrap`) + responsive `grid`/`grid_auto` layout, 1D/2D scroll containers (`scroll`, `hscroll`, `scroll_xy`) with Tab scroll-into-view, unified overlay/focus-trap stack, in-UI drag-and-drop (`drag_source`/`drop_target`), desktop `menu_bar`/`submenu`, virtualized lists (`vlist`, `vlist_dynamic`, `vlist_dynamic_prefix`), split panes, multi-select tables, closable tabs, selectable trees, smooth analytic GPU color picker, markdown + syntax-highlighted code blocks, gap-buffer `TextEditState` with delta undo/redo + OS IME cursor positioning, and spring-animated `toasts`.
+- **Platform & I/O (`os/`, `sys/`):** Native touch input, optional `accesskit` screen-reader accessibility (`a11y` feature), `SafeDir` path-traversal/symlink sandbox with atomic writes (`localStorage` on `wasm32`), worker-threaded native file dialogs waking via `Waker`, `HttpClient` and RFC 6455 `WsClient`, browser URL routing (`app.route()`, `app.navigate(...)`), and panic-hook flush callbacks.
 
 ## Cargo Features
 
 | Feature | Default | Purpose |
 | :--- | :--- | :--- |
 | `network` | Yes | Native `rustls` + `webpki-roots` RFC 6455 `ws://`/`wss://` WebSocket + HTTP/1.1 (`http://`/`https://`) clients (`XmlHttpRequest` / browser `WebSocket` on `wasm32`) |
+| `markdown` | Yes | Markdown block/table renderer and syntax-highlighted `CodeBlock` via `lumenic-md` |
 | `dialogs` | Yes | Worker-threaded native open/save dialogs via `rfd` (`xdg-portal` on Linux) |
 | `clipboard` | Yes | Cross-platform clipboard integration via `arboard` (DOM clipboard on `wasm32`) |
 | `tray` | Yes | Native system tray icon and menu support via `tray-icon` (`ksni` on Linux) |
 | `gltf` | No | `.glb`/`.gltf` 3D mesh and node hierarchy loader for `Scene3D` |
+| `a11y` | No | Native screen-reader accessibility tree integration via `accesskit` + `accesskit_winit` (Windows UIA, Linux AT-SPI, macOS NSAccessibility) |
 
 Build minimal binaries with `--no-default-features` when dialogs, clipboard, system tray, or TLS networking are not needed.
 
